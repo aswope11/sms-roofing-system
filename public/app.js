@@ -14,7 +14,7 @@ import { shopPage } from './shop.js';
 import { talkButton } from './talk.js';
 import { todoButton } from './todo.js';
 import { ticketName, isWork } from './money.js';
-import { whosWhoPage, whosWhoPopup, whosWhoLine } from './whoswho.js';
+import { whosWhoPage, whosWhoLine } from './whoswho.js';
 
 const $app = document.getElementById('app');
 const $crumbs = document.getElementById('crumbs');
@@ -409,7 +409,6 @@ async function route() {
     else if (page === 'shop') await shopPage();
     else await home();
     window.scrollTo(0, 0);
-    whosWhoPopup();   // WHO'S WHO (10/11/26): any ticket the app stopped on gets asked, one at a time
   } catch (e) { $app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
 }
 let st;

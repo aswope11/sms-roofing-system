@@ -54,7 +54,7 @@ export async function whosWhoPage() {
       <div id="ww-out"></div>
     </div>`;
   document.querySelectorAll('[data-co]').forEach(b => b.onclick = () => { pick = Number(b.dataset.co); whosWhoPage(); });
-  document.querySelectorAll('[data-review]').forEach(b => b.onclick = () => whosWhoPopup({ force: true, jobId: b.dataset.review }));
+  document.querySelectorAll('[data-review]').forEach(b => b.onclick = () => whosWhoPopup(b.dataset.review));
   wireRows(meta);
   document.getElementById('ww-re').onclick = async ev => {
     ev.target.disabled = true;
@@ -161,24 +161,24 @@ function testTable(out) {
 // ---------------- THE POPUP ----------------
 // One ticket at a time. Pick an existing customer, or "new tenant under building X". Never creates anything on its own.
 let showing = false;
-export async function whosWhoPopup({ force = false, jobId = null } = {}) {
+async function whosWhoPopup(jobId) {
   if (showing) return;
-  let later = false; try { later = sessionStorage.getItem('ww-later') === '1'; } catch { /* no storage — ask every time */ }
-  if (later && !force) return;
   showing = true;
   let asks;
   try { asks = (await call('/w/whoswho/ask')).asks || []; }
-  catch (e) { showing = false; if (force) toast(`Unable to load this job: ${e.message}`, false); return; }
+  catch (e) { showing = false; toast(`Unable to load this job: ${e.message}`, false); return; }
   if (!asks.length) { showing = false; return; }
-  const a = jobId == null ? asks[0] : asks.find(a => String(a.job_id) === String(jobId));
-  if (!a) { showing = false; return; }
+  const a = asks.find(a => String(a.job_id) === String(jobId));
+  if (!a) { showing = false; toast('This ticket is no longer waiting for a QuickBooks match.'); return; }
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px';
   box.innerHTML = `<div class="card" style="max-width:560px;width:100%;max-height:85vh;overflow:auto">
     <div style="display:flex;flex-direction:column;gap:8px">
+      <h2>Match ticket to QuickBooks</h2>
+      <p>${esc(a.ticket)}</p>
       ${a.choices.map((c, i) => `<button class="${i ? 'ghost' : ''}" data-qb="${esc(c.qb_customer_id)}" style="text-align:left">${customerChoiceLines(c.label)}</button>`).join('')}
       ${a.new_under ? `<button class="ghost" data-new="${esc(a.new_under.id)}" style="text-align:left">New tenant "${esc(a.tenant)}" under ${esc(a.new_under.label)}</button>` : ''}
-      ${a.tree.length ? `<label>Choose another<select id="ww-pick"><option value="">Choose a customer…</option>${a.tree.map(c => `<option value="${esc(c.id)}">${esc(c.path)}</option>`).join('')}</select></label><button id="ww-save" disabled>Confirm selection</button>` : '<p class="help">No other customers loaded. Your job will stay in Customer setup until it is matched.</p>'}
+      ${a.tree.length ? `<label>Choose another<select id="ww-pick"><option value="">Choose a customer…</option>${a.tree.map(c => `<option value="${esc(c.id)}">${esc(c.path)}</option>`).join('')}</select></label><button id="ww-save" disabled>Confirm selection</button>` : '<p class="help">No QuickBooks customer choices are available for this ticket.</p>'}
       <button class="ghost" id="ww-later" style="align-self:flex-end">Decide later</button>
       <p class="help">Decide later keeps this job in Customers → Customer setup. It does not move the job or create a customer.</p>
     </div><div class="err" id="ww-err"></div></div>`;
@@ -201,7 +201,6 @@ export async function whosWhoPopup({ force = false, jobId = null } = {}) {
         $app().prepend(notice);
         toast('Customer saved. Some QuickBooks entries still need attention.', false);
       } else toast(`Customer saved: ${r.row.qb_path}`);
-      whosWhoPopup();
     } catch (e) {
       box.querySelector('#ww-err').textContent = e.message;
       box.querySelectorAll('button,select').forEach(x => x.disabled = false);
@@ -215,7 +214,7 @@ export async function whosWhoPopup({ force = false, jobId = null } = {}) {
     sel.onchange = () => { save.disabled = !sel.value; };
     save.onclick = () => sel.value && answer({ qb_customer_id: sel.value });
   }
-  box.querySelector('#ww-later').onclick = () => { try { sessionStorage.setItem('ww-later', '1'); } catch { /* fine */ } close(); whosWhoLine(); };
+  box.querySelector('#ww-later').onclick = () => { close(); whosWhoLine(); };
 }
 
 // One line on the Customers page: how many rows still need him.
