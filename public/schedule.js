@@ -105,7 +105,7 @@ export async function schedulePage(start) {
   const fold = foldState();
   const columns = ['Repairs', 'UC', 'JC'];
   const sections = columns.map(column => {
-    const jobs = listed.filter(j => columnOf(j) === column && !onToday(j));
+    const jobs = listed.filter(j => columnOf(j) === column && !j.priority && !onToday(j));  // 11/30/26: Priority tickets live in the Priority box, not here
     const buckets = [{ k: 'ready', l: 'Ready to work' }, { k: 'hold', l: 'Waiting on the customer' }, { k: 'trades', l: 'Waiting on other trades' }];
     return `<section class="sched-ticket-column" aria-label="${column}"><h2>${column} <span class="n">${jobs.length}</span></h2>${buckets.map(h => {
       const rows = jobs.filter(j => bucketOf(j) === h.k).sort(jobCmp);
@@ -114,6 +114,11 @@ export async function schedulePage(start) {
       return `<div class="psec" data-dropcolumn="${column}" data-dropbucket="${h.k}"><h3 data-fold="${key}">${closed ? '▸' : '▾'} ${h.l} <span class="n">${rows.length}</span></h3>${closed ? '' : rows.map(rowHTML).join('') || '<div class="empty">Nothing here — drop a pill here.</div>'}</div>`;
     }).join('')}</section>`;
   }).join('');
+  // PRIORITY BOX (11/30/26, his ask): every Priority ticket from Repairs, UC and JC in one box, in his drag order.
+  // Tapping Active on a day never takes a ticket out of this box.
+  const prioList = listed.filter(j => j.priority).sort(jobCmp);
+  const prioBox = `<section class="sched-ticket-column sched-prio" aria-label="Priority"><h2>Priority <span class="n">${prioList.length}</span></h2>
+    <div class="psec" data-dropprio="1">${prioList.map(rowHTML).join('') || '<div class="empty">Nothing marked Priority.</div>'}</div></section>`;
 
   // ADD A MAN / FIX A MAN (10/30/26): one add box (the one with crew leader / works under), and a ✎ on
   // every man on the board to change his name, type, who he works under, rate and pay-to after he's added.
@@ -173,9 +178,11 @@ export async function schedulePage(start) {
       #schedSections .pmain { min-width:0; overflow-wrap:anywhere; }
       #schedSections .stbar { flex-wrap:wrap; }
       #schedSections .psec { margin-top:16px; }
+      #schedSections .sched-prio { grid-column:1 / -1; border-color:#ff7a3d; }
+      #schedSections .sched-prio .psec { margin-top:0; }
       @media(max-width:700px) { #schedSections { grid-template-columns:1fr; } }
     </style>
-    <div id="schedSections">${sections}</div>
+    <div id="schedSections">${prioBox}${sections}</div>
     <div class="peek" id="peek"></div>
     <div class="modalback" id="ledBack" style="display:none"><div class="card logbox" style="width:1000px"><div class="btnrow" style="justify-content:flex-end"><button type="button" class="small" id="ledClose">Close</button></div><div id="ledMount"></div></div></div>
     <div class="modalback" id="logBack" style="display:none"><div class="card logbox">
@@ -593,6 +600,28 @@ export async function schedulePage(start) {
       toast(`${ticketName(j)} → ${STAGE_LABEL[bucket]} — read back and it is there`);
     });
   };
+  // PRIORITY BOX ORDER (11/30/26): drag a ticket up or down inside the Priority box — it lands where you drop it.
+  const dropOnPrio = (targetId, below) => {
+    const jobId = dragJob; dragJob = 0; dragPlan = 0; dragStop = 0; clearMarks();
+    const j = jobsById[jobId]; if (!j || !j.priority) return;
+    const mine = prioList.filter(x => x.id !== j.id);
+    let at = targetId ? mine.findIndex(x => x.id === targetId) + (below ? 1 : 0) : mine.length;
+    if (at < 0) at = mine.length;
+    mine.splice(at, 0, j);
+    const ids = mine.map(x => x.id);
+    run(async () => {
+      await call('/w/sched-order', { method: 'PUT', body: { ids } });
+      const back = await call(weekUrl);
+      const got = back.jobs.filter(x => ids.includes(x.id)).sort((a, c) => (a.sched_rank ?? 9999) - (c.sched_rank ?? 9999)).map(x => x.id);
+      if (got.join(',') !== ids.join(',')) throw new Error('It moved, but the order did not stick — the read-back shows a different order.');
+      toast('Priority order saved — read back and it matches');
+    });
+  };
+  $app().querySelectorAll('[data-dropprio]').forEach(box => {
+    box.ondragover = e => { if (!dragJob) return; const s = jobsById[dragJob]; if (!s || !s.priority) return; e.preventDefault(); clearMarks(); box.style.outline = '2px dashed #ff7a3d'; };
+    box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; };
+    box.ondrop = e => { e.preventDefault(); box.style.outline = ''; dropOnPrio(0, false); };
+  });
   $app().querySelectorAll('.prow[data-dragjob]').forEach(r => {
     r.ondragstart = e => { dragJob = Number(r.dataset.dragjob); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'job' + dragJob); hidePeek(); r.style.opacity = '.4'; };
     r.ondragend = () => { dragJob = 0; r.style.opacity = ''; clearMarks(); $app().querySelectorAll('td[data-dropdate]').forEach(t => t.style.outline = ''); };
@@ -609,6 +638,11 @@ export async function schedulePage(start) {
       const target = jobsById[r.dataset.dragjob];
       if (!target || dragJob === target.id) { clearMarks(); return; }
       const source = jobsById[dragJob || dragPlan || w.stops.find(s => s.id === dragStop)?.job_id];
+      const belowP = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2;
+      if (target.priority || (source && source.priority)) {
+        if (!dragJob || !source || !source.priority || !target.priority) { clearMarks(); dragJob = 0; dragPlan = 0; dragStop = 0; toast('Tap Priority on the ticket to put it in or take it out of the Priority box.', false); return; }
+        dropOnPrio(target.id, belowP); return;
+      }
       if (source && columnOf(source) !== columnOf(target)) { clearMarks(); toast('Change the ticket tag in its job file to move it to another column.', false); return; }
       const below = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2;
       dropOnList(bucketOf(target), target.id, below);
@@ -620,6 +654,7 @@ export async function schedulePage(start) {
     box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.style.outline = ''; };
     box.ondrop = e => { e.preventDefault();
       const source = jobsById[dragJob || dragPlan || w.stops.find(s => s.id === dragStop)?.job_id];
+      if (source && source.priority) { clearMarks(); dragJob = 0; dragPlan = 0; dragStop = 0; toast('Tap Priority on the ticket to take it out of the Priority box.', false); return; }
       if (source && columnOf(source) !== box.dataset.dropcolumn) { clearMarks(); toast('Change the ticket tag in its job file to move it to another column.', false); return; }
       dropOnList(box.dataset.dropbucket, 0, false); };
   });
