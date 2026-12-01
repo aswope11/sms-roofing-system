@@ -3,7 +3,7 @@ import { getStore } from "@netlify/blobs";
 import { randomUUID } from "node:crypto";
 import type { Config, Context } from "@netlify/functions";
 import { gate, loginRoutes } from "../../lib/gate.mts";
-import { addressKey, chunkCount, missingOnCustomer, missingOnProperty, missingOnJob, missingOnFile, TAGS, CHUNK_BYTES } from "../../lib/rules.js";
+import { addressKey, findProperty, chunkCount, missingOnCustomer, missingOnProperty, missingOnJob, missingOnFile, TAGS, CHUNK_BYTES } from "../../lib/rules.js";
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
@@ -76,8 +76,10 @@ export default async (req: Request, context: Context) => {
       }
       if (m === "GET" && !id) {
         const q = url.searchParams.get("address");
-        if (q) return json(await sql`SELECT p.*, c.name AS customer_name FROM properties p
-          JOIN customers c ON c.id=p.customer_id WHERE p.address_key = ${addressKey(q)}`);
+        if (q) {
+          const all = await sql`SELECT p.*, c.name AS customer_name FROM properties p JOIN customers c ON c.id=p.customer_id`;
+          return json(all.filter((p: any) => addressKey(p.address) === addressKey(q)));
+        }
         return json(await sql`SELECT p.*, c.name AS customer_name FROM properties p
           JOIN customers c ON c.id=p.customer_id ORDER BY LOWER(p.address)`);
       }
@@ -88,8 +90,9 @@ export default async (req: Request, context: Context) => {
       if (m === "POST") {
         // THE ONE THING STILL TURNED AWAY HERE IS A SECOND COPY OF THE SAME ROOF — not a blank
         // field. The address is already on file, so the app hands back the one that exists.
-        const [dupe] = key ? await sql`SELECT p.id, c.name AS customer_name FROM properties p JOIN customers c ON c.id=p.customer_id
-          WHERE p.address_key=${key} AND p.city=${(b.city || "").trim()}` : [];
+        // 12/1/26: matched on the street alone, so a city or suite typed into the address no longer slips a second copy past.
+        const dupe = key ? findProperty(await sql`SELECT p.id, p.address, p.city, p.customer_id, c.name AS customer_name FROM properties p
+          JOIN customers c ON c.id=p.customer_id`, addr, b.city || "") : null;
         if (dupe) return json({ error: `This address is already on file under ${dupe.customer_name}.`, existing_id: dupe.id }, 409);
         const [p] = await sql`INSERT INTO properties (customer_id, address, address_key, city, tenant, gc, notes)
           VALUES (${b.customer_id || null}, ${addr}, ${key}, ${(b.city || "").trim()}, ${b.tenant || ""}, ${b.gc || ""}, ${b.notes || ""})

@@ -33,3 +33,20 @@ test('nothing in the job file can be deleted from the API', () => {
   const api = readFileSync('netlify/functions/api.mts', 'utf8');
   assert.ok(!/DELETE\s+FROM/i.test(api));
 });
+test('a city, state, zip or suite typed into the address is still the same roof (12/1/26 audit)', () => {
+  const k = R.addressKey('1480 N. Custer Rd');
+  assert.equal(R.addressKey('1480 N. Custer Rd, Ste 110'), k);
+  assert.equal(R.addressKey('1480 N Custer Road Suite 100, Allen, TX 75013'), k);
+  assert.equal(R.addressKey('4860 E. I - 30'), R.addressKey('4860 E I-30, Fate, TX 75189'));
+  assert.equal(R.addressKey('1901 Farm to Market Road 546, McKinney, TX 75069'), R.addressKey('1901 FM 546'));
+  assert.notEqual(R.addressKey('1201 E Levee St, Dallas, TX'), R.addressKey('1205 E Levee St'));
+  assert.equal(R.cityKey('Dallas, TX 75230'), 'dallas');
+  assert.equal(R.cityKey('', '3041 N Belt Line, Irving'), 'irving');
+});
+test('findProperty hands back the roof on file, never one in another city', () => {
+  const props = [{ id: 43, customer_id: 7, address: '1480 N. Custer Rd', city: 'Allen' }, { id: 30, customer_id: 7, address: '2155 Marsh Lane', city: '' }];
+  assert.equal(R.findProperty(props, '1480 N Custer Rd Ste 110', 'Allen, TX').id, 43);
+  assert.equal(R.findProperty(props, '1480 N Custer Rd', 'Plano'), null);
+  assert.equal(R.findProperty(props, '2155 Marsh Ln, Ste 106', 'Carrollton').id, 30);
+  assert.equal(R.findProperty(props, '2155 Marsh Ln', '', 8), null);
+});

@@ -17,7 +17,7 @@ import * as W from "../../lib/whoswho.js";
 import { repushReason } from "../../lib/mail-label.js";
 import { jobSiteAddress } from "../../lib/mail-address.js";
 import * as TALK from "../../lib/bidtalk.js";
-import { addressKey, chunkCount, CHUNK_BYTES } from "../../lib/rules.js";
+import { addressKey, findProperty, chunkCount, CHUNK_BYTES } from "../../lib/rules.js";
 import zlib from "node:zlib";
 
 const json = (data: unknown, status = 200) =>
@@ -3177,7 +3177,7 @@ export async function workInner(req: Request) {
             addrFlag = site.sure ? "" : `⚠ CHECK THE ADDRESS — not sure where this job is (${site.why}). Filed under "${site.address}".`;
             const addr = site.address;
             const city = String(read?.city || "").trim();
-            const same = props.find((p: any) => p.customer_id === cust.id && addressKey(p.address) === addressKey(addr) && String(p.city || "").toLowerCase() === city.toLowerCase());
+            const same = findProperty(props, addr, city, cust.id);  // 12/1/26: street match, city/suite typed in the address no longer splits it
             prop = same || norm(await sql`INSERT INTO properties (customer_id, address, address_key, city, tenant, gc, notes)
               VALUES (${cust.id}, ${addr}, ${addressKey(addr)}, ${city}, ${String(read?.tenant || "").trim()}, '', ${`Made from the ${x.name} email from ${from} on ${when.slice(0, 10)}.`}) RETURNING *`)[0];
           }
@@ -3245,7 +3245,7 @@ export async function workInner(req: Request) {
         if (!prop && b.customer_id) {
           // he named the customer — the property is made from the address / job name the email gave
           const addr = String(pend.street || pend.job_name || pend.title || "From email").trim();
-          const [same] = norm(await sql`SELECT * FROM properties WHERE customer_id = ${Number(b.customer_id)} AND address_key = ${addressKey(addr)}`);
+          const same = findProperty(norm(await sql`SELECT * FROM properties WHERE customer_id = ${Number(b.customer_id)}`), addr, String(pend.city || ""));
           prop = same || norm(await sql`INSERT INTO properties (customer_id, address, address_key, city, tenant, gc, notes)
             VALUES (${Number(b.customer_id)}, ${addr}, ${addressKey(addr)}, ${String(pend.city || "")}, ${String(pend.tenant || "")}, '', ${`Made from the ${pend.label} email.`}) RETURNING *`)[0];
         }
@@ -3466,7 +3466,7 @@ export async function workInner(req: Request) {
       let propId = Number(b.property_id) || 0;
       if (!propId) {
         const key = addressKey(address);
-        const [existing] = norm(await sql`SELECT id FROM properties WHERE address_key = ${key} AND city = ${String(b.city || "")}`);
+        const existing = findProperty(norm(await sql`SELECT id, address, city, customer_id FROM properties`), address, String(b.city || ""));
         propId = existing ? existing.id : (await sql`INSERT INTO properties (customer_id, address, address_key, city)
           VALUES (${custId}, ${address}, ${key}, ${String(b.city || "")}) RETURNING *`)[0].id;
       }
@@ -3499,8 +3499,8 @@ export async function workInner(req: Request) {
       if (!read.address) return refuse("No address in that — start with it, like \"2409 Eastlake, TPO tear off, due Friday\".", 400);
       const key = addressKey(read.address);
       const props = norm(await sql`SELECT p.*, c.name AS customer_name FROM properties p JOIN customers c ON c.id = p.customer_id`);
-      let prop = props.find((p: any) => p.address_key === key)
-        || props.find((p: any) => p.address_key.startsWith(key) || key.startsWith(p.address_key));
+      let prop = findProperty(props, read.address, String(b.city || ""))
+        || props.find((p: any) => { const k = addressKey(p.address); return k && (k.startsWith(key) || key.startsWith(k)); });
       if (!prop) {
         // never guess whose it is
         if (!b.customer_id && !String(b.new_customer || "").trim()) {
