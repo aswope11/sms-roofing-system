@@ -520,12 +520,13 @@ export const OTHER_TEMPLATES = [
 // TO BE MAKING IT IN THE APP. THE PROPOSAL TEMPLATES. THE BID TEMPLATES. EVERYTHING."
 // Each card opens the Google Doc / Sheet. Copy it for a job — never edit the template itself.
 export const LINK_TEMPLATES = [
-  // HIS FOUR MASTERS (12/4/26, his words on a call): a spot under Bids titled "Fuck Me in the Asshole" so he knows
+  // HIS MASTERS (12/4/26, his words on a call): a spot under Bids titled "Fuck Me in the Asshole" so he knows
   // where to find them without going into Google Drive. open: true = the card opens the master itself, not a copy.
   { cat: 'masters', tag: 'TEMPLATE', open: true, name: 'Coping cap', url: 'https://docs.google.com/spreadsheets/d/1XByAw_gfRCYuFSPHxcCQjRnba3N3waBMi9kgGdaQPwg/edit' },
   { cat: 'masters', tag: 'TEMPLATE', open: true, name: 'Gravel stop', url: 'https://docs.google.com/spreadsheets/d/1oaNp91xLx7hgrecR3HDjQhv-c7h9Jw9Hjvrp_DBnmV8/edit' },
   { cat: 'masters', tag: 'TEMPLATE', open: true, name: 'Wood nailer', url: 'https://docs.google.com/spreadsheets/d/1QKPGHQaGY_WBlGB5U8dHBJJ6iPmgNjZ4_UjUHylFlLM/edit' },
   { cat: 'masters', tag: 'TEMPLATE', open: true, name: 'Gutters and downspouts', url: 'https://docs.google.com/spreadsheets/d/1zP0Xp46UKFpZX74KjVB53xkyoTQ-Mxw8D-7Rn2-5ETk/edit' },
+  { cat: 'masters', tag: 'TEMPLATE', open: true, name: 'Counter flashing', url: 'https://docs.google.com/spreadsheets/d/1ih25s2nid00tCS52xg8JIOne_KP_HdDbVTeke0jLIMQ/edit' },
   // PROPOSALS live in their own section (10/1: "put proposals in a completely different location") — never mixed in with the bid sheets.
   { cat: 'proposals', tag: 'PROPOSAL', name: 'PROPOSAL — Standing seam (tear-off / new construction) — MASTER',
     url: 'https://docs.google.com/document/d/1EmsK51QrUa2uIuXJFXuLQhmDk6T1bACb3tc3pZb0w8o/edit' },
