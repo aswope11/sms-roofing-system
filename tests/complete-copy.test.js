@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pickOpenPlaceholder, buildCopyPayload, copyMatches, buildZeroPayload, completeWriteAllowed } from '../lib/complete-copy.js';
+import * as CC from '../lib/complete-copy.js';
 
 const ph = {
   Id: '15117', SyncToken: '3', DocNumber: '4983', TxnDate: '2026-12-21', TotalAmt: 300, Balance: 300, EmailStatus: 'NotSet',
@@ -51,4 +52,22 @@ test('guard lets through only a new invoice or a zeroing', () => {
   assert.equal(completeWriteAllowed('POST', 'invoice?operation=delete', { Id: '1', SyncToken: '0' }), false);
   assert.equal(completeWriteAllowed('POST', 'customer', { DisplayName: 'x' }), false);
   assert.equal(completeWriteAllowed('POST', 'invoice?requestid=' + 'a'.repeat(40), { ...c, Id: '5' }), false);
+});
+
+test('UC layout: his scope on line 1, work date + TPO Unit Cost in the note, amount and memo untouched', () => {
+  const ph = { PrivateNote: 'UC-12/7/26', TotalAmt: 300, CustomerRef: { value: '1784' },
+    Line: [{ Id: '1', DetailType: 'SalesItemLineDetail', Amount: 300, Description: 'Date: 12/7/26\n2 men @ 3 hours\n$300.00', SalesItemLineDetail: { ItemRef: { value: '1' }, Qty: 6, UnitPrice: 50 } }] };
+  assert.equal(CC.workDateOf(ph, null), '2026-12-07');
+  assert.equal(CC.workDateOf(ph, '2026-12-06'), '2026-12-06');
+  const p = CC.buildCopyPayload(ph, { docNumber: '4990', txnDate: '2026-12-11' });
+  const scope = 'Original Scope of Work:\n\n● (2) - Pitch Pans\n\nActual Scope of Work:\n\n● (3) - Pre-Molded Pipe Boots';
+  CC.applyUnitCostLayout(p, { scope, workIso: '2026-12-07' });
+  assert.equal(p.Line[0].Description, scope);
+  assert.equal(p.Line[0].Amount, 300);
+  assert.equal(p.PrivateNote, 'UC-12/7/26');
+  assert.match(p.CustomerMemo.value, /^Work Performed as of 12\/07\/26\n\nTPO Unit Cost:\n\n● Curb flashings: \$60\.00\/ft/);
+  assert.equal(ph.Line[0].Description, 'Date: 12/7/26\n2 men @ 3 hours\n$300.00');
+  const q = CC.applyUnitCostLayout(CC.buildCopyPayload(ph, { docNumber: '4990', txnDate: '2026-12-11' }), { scope: '', workIso: '2026-12-07' });
+  assert.equal(q.Line[0].Description, 'Date: 12/7/26\n2 men @ 3 hours\n$300.00');
+  assert.ok(CC.completeWriteAllowed('POST', 'invoice?requestid=' + 'a'.repeat(40), p));
 });

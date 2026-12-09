@@ -864,16 +864,21 @@ async function completeCopy(sql: any, job: any) {
   const txnDate = M.addDays(today(), M.REAL_INVOICE_DAYS_OUT);
   const docNumber = await qbNextNumber();
   const payload = CC.buildCopyPayload(ph, { docNumber, txnDate, noPay: noPay(job) });
+  // UC (12/8/26, his layout): his scope on line 1, work date + TPO Unit Cost in the bottom-left note, written in the same create.
+  const isUC = job.tag === "UC";
+  const workIso = CC.workDateOf(ph, row?.work_date || row?.covers_through);
+  const ucScope = isUC ? String(job.scope || "").trim() : "";
+  if (isUC) CC.applyUnitCostLayout(payload, { scope: ucScope, workIso });
   const requestId = createHash("sha256").update(`complete-copy:${ph.Id}:${ph.SyncToken}`).digest("hex").slice(0, 40);
   const made = (await qb("POST", `invoice?requestid=${requestId}`, payload, { complete: true })).Invoice;
   const back = (await qb("GET", `invoice/${made.Id}`)).Invoice;
   const bad = CC.copyMatches(ph, back, { docNumber: String(made.DocNumber), txnDate: String(made.TxnDate) });
   if (bad) throw new Error(`${label}: new invoice #${made.DocNumber} doesn't match placeholder #${ph.DocNumber} (${bad}). Placeholder NOT zeroed — check QuickBooks.`);
-  const scope = job.scope_ok && String(job.scope || "").trim() ? String(job.scope) : "";
-  const [real] = norm(await sql`INSERT INTO invoices (job_id, kind, name, number, amount, inv_date, memo, scope, qb_id)
-    VALUES (${job.id}, 'real', ${M.ticketName(job)}, ${String(back.DocNumber)}, ${Number(back.TotalAmt)}, ${back.TxnDate}, ${String(back.PrivateNote || "")}, ${scope}, ${String(back.Id)}) RETURNING *`);
+  const scope = isUC ? ucScope : (job.scope_ok && String(job.scope || "").trim() ? String(job.scope) : "");
+  const [real] = norm(await sql`INSERT INTO invoices (job_id, kind, name, number, amount, inv_date, memo, scope, qb_id, covers_through)
+    VALUES (${job.id}, 'real', ${M.ticketName(job)}, ${String(back.DocNumber)}, ${Number(back.TotalAmt)}, ${back.TxnDate}, ${String(back.PrivateNote || "")}, ${scope}, ${String(back.Id)}, ${workIso || null}) RETURNING *`);
   let scopeErr = "";
-  if (scope) { try { await qbSetScope(String(back.Id), scope, noteFits(job, scope), undefined); } catch (e: any) { scopeErr = `scope not put on #${back.DocNumber}: ${String(e?.message || e)}`; } }
+  if (scope && !isUC) { try { await qbSetScope(String(back.Id), scope, noteFits(job, scope), undefined); } catch (e: any) { scopeErr = `scope not put on #${back.DocNumber}: ${String(e?.message || e)}`; } }
   // only now: the placeholder to $0, read fresh so its SyncToken is current
   let zeroErr = "";
   try {
