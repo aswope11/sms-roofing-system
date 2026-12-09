@@ -68,8 +68,9 @@ export async function completeTicket(jobId, { ask = true } = {}) {
     if (!confirm(`Are you sure you're done with ${ticketName(L.job)}?\n\nIt moves to Invoicing and the invoice gets written now.${warn.length ? `\n\nHEADS UP: ${warn.join('; ')}. Anything worked after this goes on a SECOND invoice. Cancel, green the day first, then press Complete.` : ''}`)) return null;
   }
   const { result } = await doAndProve(`${read}/done`, { method: 'POST', body: {} }, read, b => !!b.job.done_at, `${ticketName(L.job)} → Complete`);
-  const billErr = result.billed && result.billed.error;
-  if (billErr) toast(`Complete — but the invoice was NOT written: ${billErr}`, false);
+  const b = result.billed || {};
+  if (b.number) toast(`Invoice #${b.number} in QuickBooks. ${b.zeroed ? `Placeholder #${b.placeholder} at $0.` : ''}${b.error ? ' ' + b.error : ''}`, !b.error);
+  else if (b.error) toast(`Complete — but the invoice was NOT written: ${b.error}`, false);
   return result;
 }
 // GREEN A DAY — BUILT ONCE (10/22/26): Schedule and Crew both use this, so both show what QuickBooks did or didn't do.

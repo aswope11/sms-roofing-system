@@ -14,6 +14,8 @@ import * as M from "../../lib/money.js";
 import { buildPayrollDay, payrollSheetPlan, PAYROLL_LAYOUT_VERSION } from "../../lib/payroll-layout.js";
 import * as Q from "../../lib/qb-pdf.js";
 import * as W from "../../lib/whoswho.js";
+import * as CC from "../../lib/complete-copy.js";
+import { createHash } from "node:crypto";
 import { repushReason } from "../../lib/mail-label.js";
 import { jobSiteAddress } from "../../lib/mail-address.js";
 import * as TALK from "../../lib/bidtalk.js";
@@ -97,9 +99,11 @@ async function invoiceQbPdf(sql: any, invoiceId: number) {
 // QuickBooks is a scope of work onto an invoice (qbSetScope). Everything else reaches QuickBooks from the Daily Payroll
 // sheet, never from here. No dates, no placeholders, no invoices, no customers, no payments, no "checker" fixes.
 // Any other write is refused right here, at the one door every QuickBooks call goes through.
-async function qb(method: string, path: string, payload?: any, opts: { scope?: boolean } = {}) {
-  if (String(method).toUpperCase() !== "GET" && !opts.scope) {
-    throw new Error("Blocked: the app only writes scope of work to QuickBooks. Everything else goes through Daily Payroll.");
+// 12/8/26 his order: Complete on a ticket is the one other door — copy the placeholder into a new invoice, then zero the
+// placeholder (lib/complete-copy.js). Only those two exact shapes of write get through with the complete flag.
+async function qb(method: string, path: string, payload?: any, opts: { scope?: boolean; complete?: boolean } = {}) {
+  if (String(method).toUpperCase() !== "GET" && !opts.scope && !(opts.complete && CC.completeWriteAllowed(method, path, payload))) {
+    throw new Error("Blocked: the app only writes scope of work and the Complete copy to QuickBooks. Everything else goes through Daily Payroll.");
   }
   const t = await qbToken();
   const sep = path.includes("?") ? "&" : "?";
@@ -838,6 +842,49 @@ async function qbZeroPlaceholder(qbId: string, name: string) {
   const words = (cur.Line || []).filter((l: any) => l.DetailType === "SalesItemLineDetail").map((l: any) => String(l.Description || "")).filter(Boolean).join("\n\n");
   await qb("POST", "invoice", { Id: qbId, SyncToken: cur.SyncToken, sparse: true, CustomerRef: cur.CustomerRef,
     Line: [{ DetailType: "SalesItemLineDetail", Amount: 0, Description: `${name}\n\n${words}`, SalesItemLineDetail: { ItemRef: { value: "1" }, Qty: 1, UnitPrice: 0 } }] });
+}
+// COMPLETE → COPY (12/8/26, his order): new invoice = copy of the ticket's open placeholder, dated 2 days out; read it back;
+// THEN the placeholder goes to $0 (kept, never deleted). Scope goes on the new invoice only if the scope box is ticked.
+// Never sends. If anything doesn't check out, it stops and says why — never zero first, never a second copy.
+async function completeCopy(sql: any, job: any) {
+  const label = tixLabel(job);
+  const rows = norm(await sql`SELECT * FROM invoices WHERE job_id = ${job.id} AND kind = 'placeholder' AND zeroed_by IS NULL AND (COALESCE(qb_id, '') <> '' OR COALESCE(number, '') <> '') ORDER BY id`);
+  const found: any[] = [], rowOf = new Map<string, any>();
+  for (const r of rows) {
+    let inv: any = null;
+    try {
+      if (r.qb_id) inv = (await qb("GET", `invoice/${r.qb_id}`)).Invoice;
+      else inv = ((await qbQuery(`SELECT * FROM Invoice WHERE DocNumber = '${qEsc(String(r.number))}'`)).Invoice || [])[0] || null;
+    } catch (e) { if (!qbGone(e)) throw e; }
+    if (inv && !rowOf.has(String(inv.Id))) { found.push(inv); rowOf.set(String(inv.Id), r); }
+  }
+  const pick = CC.pickOpenPlaceholder(found);
+  if (pick.error) throw new Error(`${label}: ${pick.error}. Nothing was written to QuickBooks.`);
+  const ph = pick.placeholder, row = rowOf.get(String(ph.Id));
+  const txnDate = M.addDays(today(), M.REAL_INVOICE_DAYS_OUT);
+  const docNumber = await qbNextNumber();
+  const payload = CC.buildCopyPayload(ph, { docNumber, txnDate, noPay: noPay(job) });
+  const requestId = createHash("sha256").update(`complete-copy:${ph.Id}:${ph.SyncToken}`).digest("hex").slice(0, 40);
+  const made = (await qb("POST", `invoice?requestid=${requestId}`, payload, { complete: true })).Invoice;
+  const back = (await qb("GET", `invoice/${made.Id}`)).Invoice;
+  const bad = CC.copyMatches(ph, back, { docNumber: String(made.DocNumber), txnDate: String(made.TxnDate) });
+  if (bad) throw new Error(`${label}: new invoice #${made.DocNumber} doesn't match placeholder #${ph.DocNumber} (${bad}). Placeholder NOT zeroed — check QuickBooks.`);
+  const scope = job.scope_ok && String(job.scope || "").trim() ? String(job.scope) : "";
+  const [real] = norm(await sql`INSERT INTO invoices (job_id, kind, name, number, amount, inv_date, memo, scope, qb_id)
+    VALUES (${job.id}, 'real', ${M.ticketName(job)}, ${String(back.DocNumber)}, ${Number(back.TotalAmt)}, ${back.TxnDate}, ${String(back.PrivateNote || "")}, ${scope}, ${String(back.Id)}) RETURNING *`);
+  let scopeErr = "";
+  if (scope) { try { await qbSetScope(String(back.Id), scope, noteFits(job, scope), undefined); } catch (e: any) { scopeErr = `scope not put on #${back.DocNumber}: ${String(e?.message || e)}`; } }
+  // only now: the placeholder to $0, read fresh so its SyncToken is current
+  let zeroErr = "";
+  try {
+    const cur = (await qb("GET", `invoice/${ph.Id}`)).Invoice;
+    await qb("POST", "invoice", CC.buildZeroPayload(cur), { complete: true });
+    const z = (await qb("GET", `invoice/${ph.Id}`)).Invoice;
+    if (Number(z?.TotalAmt) !== 0) throw new Error(`still shows ${z?.TotalAmt}`);
+    await sql`UPDATE invoices SET zeroed_from = ${Number(ph.TotalAmt)}, zeroed_by = ${real.id}, amount = 0, qb_id = ${String(ph.Id)}, number = ${String(ph.DocNumber)} WHERE id = ${row.id}`;
+  } catch (e: any) { zeroErr = `placeholder #${ph.DocNumber} NOT zeroed: ${String(e?.message || e)}`; }
+  return { number: String(back.DocNumber), amount: Number(back.TotalAmt), inv_date: back.TxnDate, placeholder: String(ph.DocNumber),
+    zeroed: !zeroErr, scope_applied: !!scope && !scopeErr, error: [zeroErr, scopeErr].filter(Boolean).join(" · ") };
 }
 async function qbRestorePlaceholder(qbId: string, amount: number) {
   const cur = (await qb("GET", `invoice/${qbId}`)).Invoice;
@@ -2285,12 +2332,10 @@ export async function workInner(req: Request) {
         const [r] = await sql`UPDATE jobs SET done_at = ${today()} WHERE id = ${id} RETURNING *`;
         // WORK COMPLETE (10/4/26, his order): copy the placeholder into a real QuickBooks invoice at the SAME price, save it, THEN zero the placeholder.
         // Same path as the bill button (write it, QuickBooks, then zero the placeholder only after it lands). A JC is billed by its contract invoice, so it is skipped.
+        // 12/8/26: Complete = copy the placeholder into a new QuickBooks invoice, then zero the placeholder (completeCopy).
         let billed: any = null;
         if (!['JC'].includes(job.tag)) {
-          try {
-            const res = await workInner(new Request(new URL('/w/bill/' + id, url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
-            billed = await res.json();
-          } catch (e: any) { billed = { error: String(e?.message || e) }; }
+          try { billed = await completeCopy(sql, job); } catch (e: any) { billed = { error: String(e?.message || e) }; }
         }
         return json({ ...norm(r), billed });
       }
