@@ -96,6 +96,7 @@ async function payrollDecision(sql: any, job: any) {
 }
 // NEW BUILDING ON ITS FIRST GREEN DAY (12/10/26, his order "Fix the robot"; 9090 1st Street, Four Corners, had no customer).
 // Only when payrollCustomer found NO customer at the building. Company › "Address, City" › "Address - Tenant", read back from QuickBooks.
+const NEW_BUILDING_FROM="2026-12-09";
 async function placeNewBuilding(job: any, dryRun: boolean) {
   const all: any[] = [];
   for (let start = 1; ; start += 1000) { const page = (await qbQuery(`SELECT * FROM Customer WHERE Active = true STARTPOSITION ${start} MAXRESULTS 1000`)).Customer || []; all.push(...page); if (page.length < 1000) break; }
@@ -170,7 +171,8 @@ export default async function handler(req:Request) {
   const plan=payrollBridgePlan({request:b,job,approved:greens.length===1,shares,billLabor:M.billLabor,menAtHours:M.menAtHours,canPlaceholder:M.canPlaceholder});
   let decision:any=await payrollDecision(sql,job);
   let madeCustomers:string[]=[];
-  if(!decision.ok&&/No active QuickBooks customer at this building/.test(String(decision.why||""))){
+  // Dec 10 (his rule: don't touch anything from the past): a new building is only made for work from 12/9/26 on.
+  if(!decision.ok&&date>=NEW_BUILDING_FROM&&/No active QuickBooks customer at this building/.test(String(decision.why||""))){
    const nb=await placeNewBuilding(job,dryRun);
    if(!nb.ok)throw new Error(nb.why||"No QuickBooks customer for this ticket; no write made");
    if(nb.dryRun){await lock.query("COMMIT");return json({verified:false,dryRun:true,action:"would-create-customer",would_create:nb.would,under:nb.parent,job_id:jid,work_date:date});}
