@@ -779,10 +779,10 @@ test('RULE 5: placeholder = 2 weeks out, real invoice = 2 days out — one numbe
   const w = readFileSync('netlify/functions/work.mts', 'utf8');
   assert.ok(!/addDays\([^)]*,\s*1\)/.test(w), 'nothing in work.mts dates an invoice 1 day out');
   assert.ok(w.includes('M.addDays(o.work_date, M.PLACEHOLDER_DAYS_OUT)'));
-  // 11/5/26: the app never re-dates an unsent invoice. 12/8/26: the one use is the Complete copy (new invoice 2 days out).
-  assert.equal((w.match(/M\.REAL_INVOICE_DAYS_OUT/g) || []).length, 1);
+  // 11/5/26: the app never re-dates an unsent invoice. 12/9/26 his rule: the Complete copy is dated the day it goes out.
+  assert.equal((w.match(/M\.REAL_INVOICE_DAYS_OUT/g) || []).length, 0);
   const cc = w.slice(w.indexOf('async function completeCopy'), w.indexOf('async function qbRestorePlaceholder'));
-  assert.ok(cc.includes('M.addDays(today(), M.REAL_INVOICE_DAYS_OUT)'));
+  assert.ok(cc.includes('const txnDate = today();'));
 });
 
 test('RULE 6: SMS employees = "X men @ Y hours", Qty = man-hours, Rate = $50, no names; subs not on it', () => {

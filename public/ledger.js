@@ -21,6 +21,8 @@ export async function renderTicket(jobId, mount) {
       <p class="help" id="scopeSaved"></p>
       ${/standridge|four\s*corners/i.test(j.customer_name || '') ? ''
         : `<label class="checkline"><input type="checkbox" id="scopeNote" ${j.scope_note ? 'checked' : ''}> Put the scope in the QuickBooks Note to customer (bottom left), not line 1</label>`}
+      ${!['UC', 'JC'].includes(j.tag) && !j.done_at ? `<label style="margin-top:10px">Invoice price — blank = the placeholder's total
+        <input id="billPrice" inputmode="decimal" placeholder="$" value="${j.bill_price != null && j.bill_price !== '' ? esc(String(j.bill_price)) : ''}"></label>` : ''}
       <div class="btnrow">
         <label class="checkline"><input type="checkbox" id="scopeOk" ${j.scope_ok ? 'checked' : ''}> Scope of work checked${j.scope_ok_at ? ` <span class="mute">${new Date(j.scope_ok_at).toLocaleString()}</span>` : ''}</label>
         <label class="checkline"><input type="checkbox" id="picsOk" ${j.pics_ok ? 'checked' : ''}> CompanyCam pictures checked${j.pics_ok_at ? ` <span class="mute">${new Date(j.pics_ok_at).toLocaleString()}</span>` : ''}</label>
@@ -64,6 +66,9 @@ export async function renderTicket(jobId, mount) {
     box.setRangeText('\n• ', a, b, 'end'); box.dispatchEvent(new Event('input')); };
   q('#scope').onblur = () => { const box = q('#scope'); const nv = bulletScope(box.value); if (nv !== box.value) box.value = nv; saveScope(); };
   // 10/4/26: no invoice price box. The invoice is always the placeholder's price, and the placeholder goes to $0.
+  // 12/10/26 HIS PRICE: what the customer pays. Complete makes the invoice at this price; the placeholder keeps the cost lines and goes to $0.
+  if (q('#billPrice')) q('#billPrice').onchange = () => { const raw = q('#billPrice').value.replace(/[$,\s]/g, ''); const v = raw === '' ? null : Math.round(Number(raw) * 100) / 100;
+    run(() => act(`/w/job/${jobId}/bill-price`, { price: raw === '' ? '' : v }, b => (b.job.bill_price == null ? null : Number(b.job.bill_price)) === v, 'Price saved')); };
   q('#scopeOk').onchange = () => run(() => act(`/w/job/${jobId}/check`, { which: 'scope', value: q('#scopeOk').checked }, b => b.job.scope_ok === q('#scopeOk').checked));
   if (q('#scopeNote')) q('#scopeNote').onchange = () => run(() => act(`/w/job/${jobId}/scope-note`, { value: q('#scopeNote').checked }, b => b.job.scope_note === q('#scopeNote').checked));
   q('#picsOk').onchange = () => run(() => act(`/w/job/${jobId}/check`, { which: 'pics', value: q('#picsOk').checked }, b => b.job.pics_ok === q('#picsOk').checked));

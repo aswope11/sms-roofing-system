@@ -71,3 +71,19 @@ test('UC layout: his scope on line 1, work date + TPO Unit Cost in the note, amo
   assert.equal(q.Line[0].Description, 'Date: 12/7/26\n2 men @ 3 hours\n$300.00');
   assert.ok(CC.completeWriteAllowed('POST', 'invoice?requestid=' + 'a'.repeat(40), p));
 });
+
+test('his price (12/10/26): one Services Rendered line at his price; customer, memo, addresses kept; read-back checks his price', () => {
+  const two = { ...ph, TotalAmt: 300, Line: [
+    { Id: '1', DetailType: 'SalesItemLineDetail', Amount: 300, Description: 'Date: 12/9/26\n\nFrancisco cost $200.00 × 1.5 = $300.00', SalesItemLineDetail: { ItemRef: { value: '1' }, Qty: 200, UnitPrice: 1.5 } },
+    { Id: '7', DetailType: 'SalesItemLineDetail', Amount: 0, Description: 'Total: $300.00', SalesItemLineDetail: { ItemRef: { value: '1' }, Qty: 1, UnitPrice: 0 } }] };
+  const c = CC.applyPrice(buildCopyPayload(two, { docNumber: '4990', txnDate: '2026-12-10', noPay: {} }), 400);
+  assert.equal(c.Line.length, 1); assert.equal(c.Line[0].Amount, 400); assert.equal(c.Line[0].SalesItemLineDetail.Qty, 1);
+  assert.equal(c.Line[0].SalesItemLineDetail.UnitPrice, 400); assert.doesNotMatch(JSON.stringify(c.Line), /Francisco|cost/);
+  assert.deepEqual(c.CustomerRef, two.CustomerRef); assert.equal(c.PrivateNote, two.PrivateNote); assert.deepEqual(c.ShipAddr, two.ShipAddr);
+  const back = { ...c, TotalAmt: 400 };
+  assert.equal(copyMatches(two, back, { docNumber: '4990', txnDate: '2026-12-10', price: 400 }), '');
+  assert.match(copyMatches(two, { ...back, TotalAmt: 300 }, { docNumber: '4990', txnDate: '2026-12-10', price: 400 }), /total/);
+  assert.match(copyMatches(two, back, { docNumber: '4990', txnDate: '2026-12-10' }), /total/);   // no price → must match the placeholder
+  assert.equal(CC.applyPrice(buildCopyPayload(two, { docNumber: '1', txnDate: 'x' }), 0).Line.length, 2);   // no price → plain copy
+  assert.equal(completeWriteAllowed('POST', 'invoice?requestid=' + 'a'.repeat(40), c), true);
+});
