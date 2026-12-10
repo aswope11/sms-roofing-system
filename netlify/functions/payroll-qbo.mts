@@ -41,7 +41,9 @@ async function qbToken() {
 }
 
 async function qb(method: string,path: string,payload?: any,_opts?: any) {
- if(method!=="GET" && !(method==="POST" && /^invoice\?requestid=[a-f0-9]{40}$/.test(path)))throw new Error("Payroll endpoint cannot perform this QuickBooks operation");
+ // 12/10/26 his order "Fix the robot": it may also MAKE a new customer (never change one) for a building's first green day.
+ const newCustomer=method==="POST"&&path==="customer"&&payload&&!payload.Id&&payload.ParentRef?.value&&payload.Job===true;
+ if(method!=="GET" && !(method==="POST" && /^invoice\?requestid=[a-f0-9]{40}$/.test(path)) && !newCustomer)throw new Error("Payroll endpoint cannot perform this QuickBooks operation");
  const t=await qbToken();const sep=path.includes("?")?"&":"?";
  const res=await fetch(`${QB_API}/${t.realm_id}/${path}${sep}minorversion=75`,{method,headers:{authorization:`Bearer ${t.access_token}`,accept:"application/json",...(payload?{"content-type":"application/json"}:{})},body:payload?JSON.stringify(payload):undefined});
  const data:any=await res.json();if(!res.ok)throw new Error("QuickBooks refused payroll: "+(data?.Fault?.Error?.[0]?.Detail||res.status));return data;
@@ -91,6 +93,26 @@ async function payrollDecision(sql: any, job: any) {
     },
   });
   return p.ok ? { ok: true, row: { ...(p.row || {}), qb_customer_id: p.id }, how: p.how } : { ok: false, why: p.why };
+}
+// NEW BUILDING ON ITS FIRST GREEN DAY (12/10/26, his order "Fix the robot"; 9090 1st Street, Four Corners, had no customer).
+// Only when payrollCustomer found NO customer at the building. Company › "Address, City" › "Address - Tenant", read back from QuickBooks.
+async function placeNewBuilding(job: any, dryRun: boolean) {
+  const all: any[] = [];
+  for (let start = 1; ; start += 1000) { const page = (await qbQuery(`SELECT * FROM Customer WHERE Active = true STARTPOSITION ${start} MAXRESULTS 1000`)).Customer || []; all.push(...page); if (page.length < 1000) break; }
+  const p = W.newBuildingPlan(all, { company: job?.customer_name, address: job?.address, city: job?.city, tenant: job?.tenant });
+  if (!p.ok) return { ok: false, why: p.why };
+  if (dryRun) return { ok: true, dryRun: true, would: [p.building ? "" : p.buildingName, p.tenantName].filter(Boolean), parent: p.parent.DisplayName };
+  const make = async (name: string, parentId: string) => {
+    const made = (await qb("POST", "customer", { DisplayName: name, ParentRef: { value: String(parentId) }, Job: true, BillWithParent: false })).Customer;
+    const back = (await qb("GET", `customer/${made.Id}`)).Customer;                                     // read it back
+    if (!back || String(back.ParentRef?.value || "") !== String(parentId) || back.Active === false) throw new Error(`"${name}" did not read back under its parent in QuickBooks; check it there`);
+    return back;
+  };
+  const made: string[] = [];
+  let target = p.building;
+  if (!target) { target = await make(p.buildingName, p.parent.Id); made.push(String(target.FullyQualifiedName || target.DisplayName)); }
+  if (p.tenantName) { target = await make(p.tenantName, target.Id); made.push(String(target.FullyQualifiedName || target.DisplayName)); }
+  return { ok: true, id: String(target.Id), made };
 }
 // Bill To comes from the map row (it is what he confirmed) — billTo() reads the job's own bill_name first.
 const withMapBill = (job: any, row: any) => row && String(row.bill_name || "").trim() ? { ...job, bill_name: row.bill_name, bill_addr: row.bill_addr } : job;
@@ -146,7 +168,14 @@ export default async function handler(req:Request) {
    return json({...out,job_id:jid,work_date:date});
   }
   const plan=payrollBridgePlan({request:b,job,approved:greens.length===1,shares,billLabor:M.billLabor,menAtHours:M.menAtHours,canPlaceholder:M.canPlaceholder});
-  const decision=await payrollDecision(sql,job);
+  let decision:any=await payrollDecision(sql,job);
+  let madeCustomers:string[]=[];
+  if(!decision.ok&&/No active QuickBooks customer at this building/.test(String(decision.why||""))){
+   const nb=await placeNewBuilding(job,dryRun);
+   if(!nb.ok)throw new Error(nb.why||"No QuickBooks customer for this ticket; no write made");
+   if(nb.dryRun){await lock.query("COMMIT");return json({verified:false,dryRun:true,action:"would-create-customer",would_create:nb.would,under:nb.parent,job_id:jid,work_date:date});}
+   decision={ok:true,row:{qb_customer_id:nb.id},how:"made-on-first-green-day"};madeCustomers=nb.made||[];
+  }
   if(!decision.ok)throw new Error(decision.why||"No QuickBooks customer for this ticket; no write made");
   const customerId=String(decision.row.qb_customer_id);
   const customer=(await qb("GET",`customer/${customerId}`)).Customer;
@@ -202,7 +231,7 @@ return json({verified:true,qbId:String(hit[0].Id),number:hit[0].DocNumber,total:
    }
   },{dryRun});
   await lock.query("COMMIT");
-  return json({...receipt,job_id:jid,work_date:date,customer:customer.FullyQualifiedName||customer.DisplayName});
+  return json({...receipt,job_id:jid,work_date:date,customer:customer.FullyQualifiedName||customer.DisplayName,...(madeCustomers.length?{made_customers:madeCustomers}:{})});
  } catch(e:any){await lock.query("ROLLBACK").catch(()=>{});return refuse(String(e?.message||e),409);}
  finally{lock.release();}
 }
