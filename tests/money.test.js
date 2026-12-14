@@ -416,8 +416,14 @@ test('LAW: ready to bill fills itself — green day + scope written + checked; d
 
 test('Invoicing has Ready to bill with one button; the AR tab is gone', () => {
   const inv = readFileSync('public/invoicing.js', 'utf8');
-  for (const t of ["'Ready to bill'", "'Placeholders owed in QuickBooks'", "'Needs both'", "'Needs the scope'", "'Needs pictures'", "'Tabled — not billing yet'"]) assert.ok(inv.includes(t), t);
-  assert.ok(!inv.includes("'Send it'") && inv.indexOf("'Placeholders owed in QuickBooks'") < inv.indexOf("'Ready to bill'"));   // 10/4/26: Send it IS Ready to bill; the old section is gone
+  for (const t of ["'Ready to bill'", "'Needs both'", "'Needs the scope'", "'Needs pictures'", "'Tabled — not billing yet'"]) assert.ok(inv.includes(t), t);
+  assert.ok(!inv.includes("'Send it'"));   // 10/4/26: Send it IS Ready to bill; the old section is gone
+  // 12/14/26 his order: Invoicing = finished tickets only. No Placeholders owed, no QuickBooks, no mail on the page.
+  assert.ok(!inv.includes('Placeholders owed') && !inv.includes('QuickBooks PDF') && !inv.includes('toqb') && !inv.includes('qbPdfLink'));
+  const wi = readFileSync('netlify/functions/work.mts', 'utf8');
+  const invGet = wi.slice(wi.indexOf('if (kind === "invoicing" && m === "GET")'), wi.indexOf('// ================= FOLD DOUBLED PLACEHOLDERS'));
+  assert.ok(!/gmail|qbQuery|qb\(|settleUnsent|owedList|findSent/.test(invGet), 'opening Invoicing never reads mail or QuickBooks');
+  assert.ok(!wi.includes('await linkUnsentByAddress(') && !wi.includes('await syncQbTotals('), 'opening a page never searches mail or QuickBooks first');
   assert.ok(!existsSync('public/ar.js'), 'the AR tab is deleted (11/2/26)');
   const w = readFileSync('netlify/functions/work.mts', 'utf8');
   assert.ok(w.includes('kind === "bill" && id && m === "POST"') && w.includes('M.readyToBill(job, shares, mat, invs)'));
@@ -484,7 +490,7 @@ test('step 6 pages: trips at the top of Invoicing, Tabled — not billing yet, r
   const sch = readFileSync('public/schedule.js', 'utf8');
   assert.ok(sch.includes('unpaid $${Math.round(j.aging.owed).toLocaleString()} · ${j.aging.days} days'));
   const w = readFileSync('netlify/functions/work.mts', 'utf8');
-  assert.ok(w.includes('aging: M.drawAging(j, oInvs, today())'));
+  assert.ok(w.includes('aging: M.drawAging(j, wInvs, today())'));
 });
 
 test('DELETE: an invoice with a number, sent or paid is in QuickBooks; a bare seat is not', () => {
@@ -525,8 +531,6 @@ test('DELETE: every delete lives in one place, asks first, and never calls Quick
   assert.ok(del.includes('rebalancePcts') && del.includes('The split was not changed.') && del.includes('That placeholder will not update.'));
   assert.ok(sch.includes('offJobAsk') && sch.includes("Onto Nobody") && sch.includes('That placeholder will not update.'));
   assert.ok(sch.includes('Leave the boxes blank for an even share of his day.'));
-  const inv = readFileSync('public/invoicing.js', 'utf8');
-  assert.ok(inv.includes('#/jobcost/${o.job.id}/labor') && inv.includes('l.how'));
   const led = readFileSync('public/ledger.js', 'utf8');
   assert.ok(led.includes('qb_errors') && led.includes('HEADS UP'));
   assert.ok(!led.includes('Labor detail') && !/L\.shares\s*&&\s*L\.shares\.length/.test(led), 'no labor on the main ticket card — job cost sheet only');
@@ -760,7 +764,7 @@ test('supply bill on R / CO / UC / W goes onto the QuickBooks placeholder; JC ne
   const api = readFileSync('netlify/functions/work.mts', 'utf8');
   assert.ok(api.includes('const SUPPLY_QB_TAGS = ["R", "WT", "TC", "CO", "UC", "W"];'));
   assert.ok(api.includes('qbOut = await supplyToQB(sql, Number(invId), loadJob)'));
-  assert.equal((api.match(/AND NOT EXISTS \(SELECT 1 FROM supply_qb q WHERE q\.invoice_id = l\.invoice_id AND q\.job_id = l\.job_id AND q\.amount > 0\)/g) || []).length, 3);
+  assert.equal((api.match(/AND NOT EXISTS \(SELECT 1 FROM supply_qb q WHERE q\.invoice_id = l\.invoice_id AND q\.job_id = l\.job_id AND q\.amount > 0\)/g) || []).length, 2);   // 12/14/26: Invoicing no longer runs Ready to bill money
 });
 
 test('a day on a zeroed placeholder is already billed (10/20/26, 1710 N Greenville #4914/#4915)', () => {

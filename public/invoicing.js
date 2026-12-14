@@ -1,6 +1,6 @@
-// INVOICING — copied from the old board's renderInvoicing (6-old-app-source): Ready to bill (fills itself) → Placeholders owed →
-// Send it → three little grids (Needs both / Needs the scope / Needs pictures) → Write it → Billed a trip at a time → Tabled.
-import { esc, $app, call, doAndProve, crumbs, setTab, fail, ask, toast, stillMissing, qbPdfLink } from './ui.js';
+// INVOICING (12/14/26, his order): just the finished tickets, after he hits Complete on the Schedule page.
+// Ready to bill → three little grids (Needs both / Needs the scope / Needs pictures) → Tabled. No mail, no QuickBooks on this page.
+import { esc, $app, call, doAndProve, crumbs, setTab, fail, ask, toast } from './ui.js';
 import { money, ticketName, invoicingLane, isBill, shortDate, round2 } from './money.js';
 
 
@@ -13,13 +13,10 @@ export async function invoicingPage() {
   const tabled = d.tickets.filter(t => t.tabled_at);
   // NO OLD READY-TO-BILL SECTION (10/4/26): a worked ticket not drawn anywhere else goes in the bottom columns by its scope/pictures checks
   // 10/4/26: only FINISHED tickets come here. A UC still being worked stays on the Schedule (the contract rule lives in lib/money.js).
-  d.ready.filter(r => r.job.done_at && !live.some(x => x.id === r.job.id) && !r.job.tabled_at).forEach(r => live.push({ ...r.job, invoices: [] }));
-  // ONE PLACE PER TICKET (10/1/26): a ticket already in a lane up top doesn't show again under "Billed a trip at a time".
-  d.draws = d.draws.filter(t => !live.some(x => x.id === t.id));
   const laneOf = t => { const l = invoicingLane(t, t.invoices); if (l !== 'checks') return l; return !t.scope_ok && !t.pics_ok ? 'both' : !t.scope_ok ? 'scope' : 'pics'; };
   const by = k => live.filter(t => laneOf(t) === k);
   // the tab count and every list agree: each ticket counted once, tabled included, nothing counted that isn't drawn
-  const onPage = new Set([...d.owed.map(o => o.job.id), ...live.map(t => t.id), ...tabled.map(t => t.id)]).size;
+  const onPage = new Set([...live.map(t => t.id), ...tabled.map(t => t.id)]).size;
   const billsOf = t => t.invoices.filter(isBill);
   const amt = t => round2(billsOf(t).reduce((a, i) => a + Number(i.amount), 0));
   const open = id => `href="#/job/${id}"`;
@@ -28,11 +25,9 @@ export async function invoicingPage() {
       <a class="pmain" ${open(t.id)}>
         <div class="pt">${esc(ticketName(t))}</div>
         <div class="ps">${esc(who(t))}${t.last_work_date ? ' · ' + shortDate(t.last_work_date) : ''}${amt(t) ? ` · <b class="greentxt">${money(amt(t))}</b>` : ''}${t.cost ? ` · cost so far ${money(t.cost)}` : ''}</div>
-        ${billsOf(t).map(i => `<div class="ps">${i.kind === 'draw' ? 'Draw' : 'Invoice'} ${esc(i.number) || 'no number'} · ${money(i.amount)} · ${i.sent_at ? 'sent ' + shortDate(i.sent_at) : '<span class="ambertxt">not sent</span>'}${i.kind === 'real' ? (i.qb_id ? ' · in QuickBooks' : ' · <span class="redtxt">not in QuickBooks</span>') : ''}</div>${i.kind === 'real' && !i.qb_id && i.qb_error ? `<div class="ps redtxt">${esc(i.qb_error)}</div>` : ''}${i.check_problems ? `<div class="ps redtxt">Checker: ${esc(i.check_problems)}</div>` : ''}`).join('')}
+        ${billsOf(t).map(i => `<div class="ps">${i.kind === 'draw' ? 'Draw' : 'Invoice'} ${esc(i.number) || 'no number'} · ${money(i.amount)} · ${i.sent_at ? 'sent ' + shortDate(i.sent_at) : '<span class="ambertxt">not sent</span>'}</div>`).join('')}
       </a>
       <div class="lanebtns">
-        ${billsOf(t).filter(i => i.kind === 'real' && i.qb_id).map(i => qbPdfLink(i)).join('')}
-        ${billsOf(t).filter(i => i.kind === 'real' && !i.qb_id).map(i => `<button class="lb send toqb" data-id="${i.id}" data-job="${t.id}">Send to QuickBooks</button>`).join('')}
         ${billsOf(t).filter(i => !i.sent_at).map(i => `<button class="lb send sent" data-id="${i.id}" data-job="${t.id}">Mark ${esc(i.number) || 'it'} sent</button>`).join('')}
         <button class="lb tbl" data-job="${t.id}">Table it</button>
       </div>
@@ -40,22 +35,12 @@ export async function invoicingPage() {
   const mini = t => `<div class="minirow">
       <a ${open(t.id)}><div class="mt">${esc(ticketName(t))}</div><div class="ms">${esc(who(t))}${t.last_work_date ? ' · ' + shortDate(t.last_work_date) : ''}</div></a>
       <div class="lanebtns">
-        ${billsOf(t).filter(i => i.kind === 'real' && i.qb_id).map(i => qbPdfLink(i)).join('')}
         <button class="lb chk ${t.scope_ok ? 'on' : ''}" data-job="${t.id}" data-which="scope" data-v="${t.scope_ok ? 0 : 1}">Scope</button>
         <button class="lb chk ${t.pics_ok ? 'on' : ''}" data-job="${t.id}" data-which="pics" data-v="${t.pics_ok ? 0 : 1}">Pictures</button>
       </div></div>`;
   const grp = (color, title, n, body, sub = '') => n ? `<div class="billgrp" style="--lane:${color}"><div class="bgh"><b>${title}</b> <span class="lanen">${n}</span>${sub ? `<span class="spacer"></span><small>${sub}</small>` : ''}</div>${body}</div>` : '';
 
   let html = '';
-  // 10/4/26, his rule: no 'Billed a trip at a time' section. A sent invoice lives on AR, not on Invoicing.
-  // PLACEHOLDERS OWED
-  html += grp('var(--bad)', 'Placeholders owed in QuickBooks', d.owed.length, d.owed.map((o, k) => `<div class="prow" style="border-left-color:var(--bad)">
-      <a class="pmain" href="#/jobcost/${o.job.id}/labor"><div class="pt">${shortDate(o.work_date)} · ${esc(ticketName(o.job))}</div>
-        <div class="ps">${esc(who(o.job))} · ${o.suggested != null ? money(o.suggested) : '<span class="redtxt">not priced</span>'}</div>
-        ${(o.labor || []).map(l => `<div class="ps">${esc(l.how || l.man)}</div>`).join('')}
-        ${o.material_cost ? `<div class="ps">Material ${money(o.material_cost)}${o.job.tag === 'JC' ? '' : ' · bill ' + money(round2(o.material_cost * (o.job.tag === 'JC' ? 1 : 1.2)))}</div>` : ''}
-        <div class="ps"><span class="mute">Labor detail</span></div></a>
-      <div class="lanebtns"><button class="lb send phqb" data-k="${k}">Send to QuickBooks${o.suggested != null ? ' ' + money(o.suggested) : ''}</button><button class="lb seat" data-k="${k}">Put the QB number on</button></div></div>`).join(''));
   // READY TO BILL (10/4/26): invoice written, scope AND pictures checked — all that's left is emailing the customer
   // 10/4/26: no 'Real invoice owed' section. The app writes the invoice itself (work complete / both boxes ticked); if one ever didn't land, it shows here.
   const readyList = [...by('send'), ...by('write')];
@@ -93,53 +78,14 @@ export async function invoicingPage() {
   const again = () => invoicingPage();
   const run = async fn => { try { await fn(); again(); } catch (e) { fail(e); } };
   const prove = (path, method, body, check, msg) => doAndProve(path, { method, body }, '/w/invoicing', check, msg);
-  $app().querySelectorAll('.bill').forEach(b => b.onclick = () => {
-    const r = d.ready[Number(b.dataset.k)];
-    const v = ask(`${r.invoice.name}\nMemo: ${r.invoice.memo}\nDated ${shortDate(r.invoice.inv_date)} (2 days out — stays future until Mark it sent)\n\nPrice on the invoice:`, r.invoice.amount > 0 ? String(r.invoice.amount) : '');
-    if (v === null) return;   // blank price still writes the invoice — it reads $0 until he knows it
-    const amount = Number(v);
-    b.disabled = true;
-    run(async () => {
-      const w = await call(`/w/bill/${r.job.id}`, { method: 'POST', body: { amount } });
-      const back = await call(`/w/job/${r.job.id}`);
-      const inv = back.invoices.find(i => i.id === w.invoice_id);
-      const ph = back.invoices.filter(i => i.kind === 'placeholder' && r.invoice.zero.some(z => z.id === i.id));
-      const ok = inv && Number(inv.amount) === Number(w.amount) && inv.name === r.invoice.name && inv.memo === w.memo && inv.scope === r.job.scope && inv.inv_date > back.today
-        && ph.every(p => Number(p.amount) === 0 && /^Job Cost \d+$/.test(p.name) && p.memo === w.memo);
-      if (!ok) throw new Error('That did not stick — the read-back does not match (name, memo, scope, date or the placeholder). Nothing was assumed.');
-      const said = `Invoice written — ${inv.name} ${money(inv.amount)}, memo "${inv.memo}", dated ${shortDate(inv.inv_date)}${ph.length ? ` · ${ph.length} placeholder${ph.length === 1 ? '' : 's'} → $0` : ''} (read back and it matches)${stillMissing(w)}`;
-      if (w.qb && inv.qb_id && inv.number === w.qb.number) toast(`${said} · In QuickBooks as #${w.qb.number} for ${w.qb.customer}`);
-      else toast(`${said} · NOT in QuickBooks: ${w.qb_error || 'no QuickBooks number came back'} — press Send to QuickBooks on it`, false);
-    });
-  });
   $app().querySelectorAll('.chk').forEach(c => c.onclick = () => {
     const id = Number(c.dataset.job), which = c.dataset.which, value = c.dataset.v === '1';
     run(() => doAndProve(`/w/job/${id}/check`, { method: 'PUT', body: { which, value } }, `/w/job/${id}`, bk => bk.job[which === 'scope' ? 'scope_ok' : 'pics_ok'] === value));
   });
   $app().querySelectorAll('.sent').forEach(b => b.onclick = () => {
-    if (!confirm('Mark it sent? Only after you have actually emailed it. This moves it to AR.')) return;
+    if (!confirm('Mark it sent? This moves it off Invoicing.')) return;
     const id = Number(b.dataset.id), job = Number(b.dataset.job); b.disabled = true;
-    // MARK SENT = FILE WHAT WAS SENT (10/4/26): the app finds the sent email by the invoice # and files it + every attachment in the job file.
-    // Not found → NOT marked sent, he is told right away, and "I know, it's ok" still moves it to AR.
-    const proveSent = bk => !!bk.invoices.find(i => i.id === id).sent_at;
-    run(async () => {
-      try { await doAndProve(`/w/invoices/${id}/sent`, { method: 'POST', body: { value: true } }, `/w/job/${job}`, proveSent, 'Sent — the email and its attachments are filed in the job file. Moved to AR'); }
-      catch (e) {
-        if (!/^No sent email/.test(e.message)) throw e;
-        if (!confirm(e.message + "\n\nOK = I know, it's ok — mark it sent anyway and move it to AR.\nCancel = leave it here.")) { b.disabled = false; return; }
-        await doAndProve(`/w/invoices/${id}/sent`, { method: 'POST', body: { value: true, anyway: true } }, `/w/job/${job}`, proveSent, 'Marked sent without the email — moved to AR');
-      }
-    });
-  });
-  $app().querySelectorAll('.toqb').forEach(b => b.onclick = () => {
-    const id = Number(b.dataset.id), job = Number(b.dataset.job); b.disabled = true;
-    run(async () => {
-      const out = await call(`/w/invoices/${id}/qb`, { method: 'POST', body: {} });
-      const back = await call(`/w/job/${job}`);
-      const inv = back.invoices.find(i => i.id === id);
-      if (!inv || !inv.qb_id || inv.number !== out.number) throw new Error('That did not stick — the read-back does not show the QuickBooks number. Nothing was assumed.');
-      toast(`In QuickBooks as #${out.number} for ${out.customer} (read back and it matches)`);
-    });
+    run(() => doAndProve(`/w/invoices/${id}/sent`, { method: 'POST', body: { value: true, plain: true } }, `/w/job/${job}`, bk => !!bk.invoices.find(i => i.id === id).sent_at, 'Marked sent'));
   });
   $app().querySelectorAll('.tbl').forEach(b => b.onclick = () => {
     const why = ask('Why are you tabling it?'); if (why === null) return;   // no reason yet is fine
@@ -149,24 +95,5 @@ export async function invoicingPage() {
   $app().querySelectorAll('.back').forEach(b => b.onclick = () => {
     const job = Number(b.dataset.job);
     run(() => prove(`/w/job/${job}/untable`, 'POST', {}, bk => bk.tickets.some(t => t.id === job && !t.tabled_at), 'Back on Invoicing — read back and it matches'));
-  });
-  $app().querySelectorAll('.phqb').forEach(b => b.onclick = () => {
-    const o = d.owed[Number(b.dataset.k)];
-    const amount = ask(`Placeholder for ${shortDate(o.work_date)} — ${ticketName(o.job)}\nDated 2 weeks after the day worked.\n\nPrice on it — never $0`, o.suggested != null ? String(o.suggested) : ''); if (amount === null) return;
-    b.disabled = true;
-    run(async () => {
-      const out = await call('/w/placeholder-qb', { method: 'POST', body: { job_id: o.job.id, work_date: o.work_date, amount: Number(amount) } });
-      const back = await call(`/w/job/${o.job.id}`);
-      const p = back.invoices.find(i => i.kind === 'placeholder' && i.work_date === o.work_date);
-      if (!p || !p.qb_id || p.number !== out.number || Number(p.amount) !== Number(out.amount)) throw new Error('That did not stick — the read-back does not show the placeholder. Nothing was assumed.');
-      toast(`Placeholder in QuickBooks as #${out.number} for ${out.customer} ${money(out.amount)} (read back and it matches)`);
-    });
-  });
-  $app().querySelectorAll('.seat').forEach(b => b.onclick = () => {
-    const o = d.owed[Number(b.dataset.k)];
-    const number = ask('QuickBooks placeholder number (blank if not in QuickBooks yet)'); if (number === null) return;
-    const amount = ask('Price on it — never $0', o.suggested != null ? String(o.suggested) : ''); if (amount === null) return;
-    run(() => prove('/w/invoices', 'POST', { job_id: o.job.id, kind: 'placeholder', number, amount, inv_date: null, work_date: o.work_date },
-      bk => !bk.owed.some(x => x.job.id === o.job.id && x.work_date === o.work_date), 'Seated — read back, that day is off the owed list'));
   });
 }

@@ -1401,30 +1401,8 @@ function readInvoiceText(text: string) {
   return { number, inv_date, due_date, amount, po, lines };
 }
 
-// QB TOTAL WINS (10/6/26, his rule): every invoice total on a ticket is what QuickBooks says — what the customer was sent.
-// Change a price in QuickBooks and the ticket, Invoicing and AR all follow. Runs when a ticket, Invoicing or AR is opened.
-async function syncQbTotals(sql: any, jobId: number | null) {
-  try {
-    const rows = norm(jobId
-      ? await sql`SELECT id, qb_id, amount, kind, number, sent_at, paid_at FROM invoices WHERE job_id = ${jobId} AND qb_id IS NOT NULL AND qb_id <> ''`
-      : await sql`SELECT id, qb_id, amount, kind, number, sent_at, paid_at FROM invoices WHERE paid_at IS NULL AND qb_id IS NOT NULL AND qb_id <> ''`);
-    const ids = [...new Set(rows.map((r: any) => String(r.qb_id)))] as string[];
-    const tot: Record<string, number> = {}, txn: Record<string, string> = {};
-    for (let k = 0; k < ids.length; k += 100) {
-      const got: any = await qbQuery(`SELECT Id, TotalAmt, TxnDate FROM Invoice WHERE Id IN (${ids.slice(k, k + 100).map((x) => "'" + x + "'").join(",")}) MAXRESULTS 1000`);
-      for (const q of (got.Invoice || [])) { tot[String(q.Id)] = Math.round(Number(q.TotalAmt) * 100) / 100; txn[String(q.Id)] = String(q.TxnDate || ""); }
-    }
-    for (const r of rows) {
-      const t = tot[String(r.qb_id)];
-      if (t !== undefined && Math.abs(t - Number(r.amount)) > 0.004) await sql`UPDATE invoices SET amount = ${t} WHERE id = ${r.id}`;
-    }
-    await unsentOutOfAR(sql, rows, txn);
-  } catch (e) { /* QuickBooks unreachable: leave the ticket as it is, try again next open */ }
-}
-// NOT SENT = NOT IN AR (10/9/26, his rule): AR "today" means sent. A real invoice dated today-or-earlier in QuickBooks
-// that the app never marked sent goes BACKWARDS: if his Gmail shows it went out (invoice # in a sent subject) it is marked
-// sent on that day; if not, it is moved back to tomorrow so it drops out of AR and sits on Invoicing as "not sent".
-// Runs every time AR, Invoicing or a ticket opens.
+// 12/14/26: the open-a-page QuickBooks/Gmail sync (QB TOTAL WINS, NOT SENT = NOT IN AR) was removed at his order.
+// Mark sent still checks the total and files the email when used from a ticket.
 // ONE place that finds his sent invoice email (10/20/26): the invoice # in the SUBJECT or in an ATTACHMENT name
 // ("Invoice 4914.pdf") — a reply on an old thread ("Re: Allen primary Roof") still counts as sent.
 function sentInvoiceQuery(num: string) { return `in:sent {subject:"${num}" filename:"${num}"}`; }
@@ -1511,50 +1489,6 @@ async function linkSentInvoice(sql: any, inv: any, f: any) {
   try { await qbSetDate(f.qb_id, f.day); } catch { /* date syncs next pass */ }
   return row;
 }
-// Runs when Invoicing, AR or a ticket opens: every unsent bill on a finished ticket that the number search can't settle.
-async function linkUnsentByAddress(sql: any, jobId: number | null) {
-  try {
-    const rows = norm(jobId
-      ? await sql`SELECT i.*, p.address, j.done_at FROM invoices i JOIN jobs j ON j.id = i.job_id JOIN properties p ON p.id = j.property_id WHERE i.job_id = ${jobId}
-          AND i.kind IN ('real','draw') AND i.sent_at IS NULL AND i.paid_at IS NULL AND (COALESCE(i.qb_id,'') = '' OR COALESCE(i.number,'') = '' OR i.amount <= 0)`
-      : await sql`SELECT i.*, p.address, j.done_at FROM invoices i JOIN jobs j ON j.id = i.job_id JOIN properties p ON p.id = j.property_id WHERE j.done_at IS NOT NULL
-          AND i.kind IN ('real','draw') AND i.sent_at IS NULL AND i.paid_at IS NULL AND (COALESCE(i.qb_id,'') = '' OR COALESCE(i.number,'') = '' OR i.amount <= 0)`);
-    // done tickets with no bill at all — the app never wrote one (no labor, no price), but he billed it from QuickBooks himself
-    const bare = norm(jobId
-      ? await sql`SELECT NULL::int AS id, j.id AS job_id, p.address, j.done_at FROM jobs j JOIN properties p ON p.id = j.property_id WHERE j.id = ${jobId} AND j.done_at IS NOT NULL AND j.tag <> 'BID'
-          AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.kind IN ('real','draw'))`
-      : await sql`SELECT NULL::int AS id, j.id AS job_id, p.address, j.done_at FROM jobs j JOIN properties p ON p.id = j.property_id WHERE j.done_at IS NOT NULL AND j.tag <> 'BID' AND j.done_at >= ${M.addDays(today(), -90)}::date
-          AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.kind IN ('real','draw'))`);
-    rows.push(...bare);
-    for (const r of rows) {
-      try {
-        const from = r.done_at || r.created_at;
-        const f = await findSentByAddress(sql, r, from ? M.addDays(String(from).slice(0, 10), -3) : null);
-        if (f) await linkSentInvoice(sql, r, f);
-      } catch { /* Gmail or QuickBooks unreachable: change nothing, try next open */ }
-    }
-  } catch { /* leave it as it is */ }
-}
-
-// BUILT ONCE (10/22/26): the ONE rule for an unsent real invoice whose date has come due. Gmail shows it went out → marked sent
-// that day. Otherwise → re-dated 2 days out (rule 5) in the app AND in QuickBooks, so it stays off AR and on Invoicing.
-async function settleUnsent(sql: any, r: any) {
-  let sentDay = "";
-  try { const msg = await findSentByNumber(String(r.number || "").trim(), "minimal"); if (msg) sentDay = sentDayOf(msg); }
-  catch { return; }   // can't see Gmail → change nothing
-  // 11/5/26: found sent → mark it sent. Not found → leave it alone. Never re-date anything (app or QuickBooks).
-  if (sentDay) await sql`UPDATE invoices SET sent_at = ${sentDay}, inv_date = ${sentDay}::date WHERE id = ${r.id}`;
-}
-async function unsentOutOfAR(sql: any, rows: any[], txn: Record<string, string>) {
-  const tday = today();
-  for (const r of rows) {
-    if (r.kind !== "real" || r.sent_at || r.paid_at) continue;
-    const d = txn[String(r.qb_id)];
-    if (!d || d > tday) continue;
-    await settleUnsent(sql, r);
-  }
-}
-
 // The Gmail timer (labels.mts) calls workInner directly, so it never needs the lock.
 export default async function handler(req: Request) {
   const locked = gate(req); if (locked) return locked;
@@ -1579,7 +1513,8 @@ export async function workInner(req: Request) {
       return json({ trace: tr, job: jb, key: addrKeyOf(jb), found: f ? { number: f.number, qb_id: f.qb_id, amount: f.amount, day: f.day, subject: headerOf(f.msg, "Subject") } : null });
     } catch (e: any) { return json({ error: String(e?.stack || e) }); }
   }
-  if (m === "GET" && (kind === "invoicing" || (kind === "job" && id))) { await linkUnsentByAddress(sql, kind === "job" ? id : null); await syncQbTotals(sql, kind === "job" ? id : null); }
+  // 12/14/26 his order ("remove all of that... delete the mail and quickbooks"): opening Invoicing or a ticket no longer
+  // searches his sent mail or QuickBooks first. That check made Invoicing take ~18 seconds. The page reads the app only.
 
   // TALK (10/4/26): reads what he said, returns what it WOULD do. Writes nothing.
   if (kind === "talk" && m === "POST") {
@@ -2482,6 +2417,11 @@ export async function workInner(req: Request) {
         // Not found → it is NOT marked sent and he is told right away; "I know, it's ok" (b.anyway) still moves it to AR.
         const num = String(inv.number || "").trim();
         let sentMsg: any = null, sentDay = today();
+        // 12/14/26: from the Invoicing page it's a plain mark sent, today. No mail search, no QuickBooks.
+        if (b.value && b.plain) {
+          const [r] = await sql`UPDATE invoices SET sent_at = ${sentDay}, inv_date = CASE WHEN inv_date IS NULL OR inv_date > ${sentDay}::date THEN ${sentDay}::date ELSE inv_date END WHERE id = ${id} RETURNING *`;
+          return json(norm(r));
+        }
         if (b.value) {
           try { sentMsg = await findSentByNumber(num); }
           catch (e: any) { if (!b.anyway) return refuse("No sent email found — couldn't look in Gmail: " + String(e?.message || e)); }
@@ -2795,40 +2735,21 @@ export async function workInner(req: Request) {
       }
     }
     if (kind === "invoicing" && m === "GET") {
-      // Rule 5: an unsent real invoice stays future-dated (2 days out) so it never hits AR early.
-      // Same one rule as the QuickBooks-date check (settleUnsent): sent in Gmail → marked sent; not sent → 2 days out, app and QuickBooks.
-      for (const r of norm(await sql`SELECT * FROM invoices WHERE kind = 'real' AND sent_at IS NULL AND paid_at IS NULL AND covers_through IS NOT NULL AND inv_date <= ${today()}::date`)) {
-        try { await settleUnsent(sql, r); } catch { /* QuickBooks date syncs on the next open */ }
-      }
+      // 12/14/26 his order: Invoicing is just the finished tickets, after he hits Complete on the Schedule page.
+      // No sent-mail search, no QuickBooks checks, no Placeholders owed list. App records only, so it opens fast.
       const done = norm(await sql`${JOB_COLS(sql)} WHERE j.tag <> 'BID' AND j.done_at IS NOT NULL ORDER BY j.done_at`);
       const ids = done.map((j: any) => j.id);
       const invs = ids.length ? norm(await sql`SELECT * FROM invoices WHERE job_id = ANY(${ids}::int[])`) : [];
       const tickets = done.map((j: any) => ({ ...j, invoices: invs.filter((i: any) => i.job_id === j.id) }))
         .filter((j: any) => M.inInvoicing(j, j.invoices) || (j.tabled_at && !j.no_charge));
-      // Placeholders owed: every stop on a GREEN day on an R / CO / UC ticket with no priced seat for that day. JC never.
-      const { owed, greens, shares, jobIds, owedJobs } = await owedList();
-      // Ready to bill — fills itself (green day not billed yet; scope and pictures never hold it, 10/2/26), dollars from the rules
-      const allMat = jobIds.length ? norm(await sql`SELECT l.job_id, l.line_total, s.inv_date FROM supply_lines l JOIN supply_invoices s ON s.id = l.invoice_id WHERE l.job_id = ANY(${jobIds}::int[]) AND NOT EXISTS (SELECT 1 FROM supply_qb q WHERE q.invoice_id = l.invoice_id AND q.job_id = l.job_id AND q.amount > 0)`) : [];
-      const readyInvs = jobIds.length ? norm(await sql`SELECT * FROM invoices WHERE job_id = ANY(${jobIds}::int[])`) : [];
-      const ready = owedJobs.map((j: any) => { const mine = readyInvs.filter((i: any) => i.job_id === j.id); const r = M.readyToBill(j, shares, allMat, mine); return r ? { ...r, job: j, invoice: M.writeRealInvoice(j, r, mine, today(), j.bill_price) } : null; }).filter(Boolean);
-      // Billed a trip at a time — still working: open tickets with a bill that isn't paid (old board drawTickets)
-      const openJobs = norm(await sql`${JOB_COLS(sql)} WHERE j.tag <> 'BID' AND (j.done_at IS NULL OR j.tag IN ('JC','UC')) AND j.tabled_at IS NULL AND EXISTS
-        (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.kind IN ('real','draw') AND i.paid_at IS NULL)`);
-      const oIds = openJobs.map((j: any) => j.id);
-      const oInvs = oIds.length ? norm(await sql`SELECT * FROM invoices WHERE job_id = ANY(${oIds}::int[])`) : [];
-      const props = [...new Set(openJobs.map((j: any) => j.property_id))];
-      const pJobs = props.length ? norm(await sql`SELECT id, tag, property_id FROM jobs WHERE property_id = ANY(${props}::int[])`) : [];
-      const pInvs = props.length ? norm(await sql`SELECT i.*, j.property_id FROM invoices i JOIN jobs j ON j.id = i.job_id WHERE j.property_id = ANY(${props}::int[])`) : [];
-      const draws = openJobs.map((j: any) => ({ ...j, invoices: oInvs.filter((i: any) => i.job_id === j.id), aging: M.drawAging(j, oInvs, today()),
-        contract: M.contractFor(j, pJobs.filter((x: any) => x.property_id === j.property_id), pInvs.filter((x: any) => x.property_id === j.property_id)) }));
       const lastDay = norm(await sql`SELECT job_id, MAX(work_date) AS d FROM stops GROUP BY job_id`);
-      const cost = await costFor([...tickets.map((t: any) => t.id), ...oIds]);
+      const cost = await costFor(tickets.map((t: any) => t.id));
       const withCost = (t: any) => ({ ...t, cost: cost[t.id] || 0, last_work_date: (lastDay.find((x: any) => x.job_id === t.id) || {}).d || null });
       const tabledOpen = norm(await sql`${JOB_COLS(sql)} WHERE j.tag <> 'BID' AND j.done_at IS NULL AND j.tabled_at IS NOT NULL ORDER BY j.tabled_at`);
       const tIds = tabledOpen.map((j: any) => j.id);
       const tInvs = tIds.length ? norm(await sql`SELECT * FROM invoices WHERE job_id = ANY(${tIds}::int[])`) : [];
       const allTickets = [...tickets, ...tabledOpen.map((j: any) => ({ ...j, invoices: tInvs.filter((i: any) => i.job_id === j.id) }))];
-      return json({ tickets: allTickets.map(withCost), draws: draws.map(withCost), owed, ready, today: today() });
+      return json({ tickets: allTickets.map(withCost), today: today() });
     }
 
     // ================= FOLD DOUBLED PLACEHOLDERS (10/7/26) =================
