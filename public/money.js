@@ -307,6 +307,7 @@ export const canPlaceholder = tag => QB_TAGS.includes(tag);
 // ---------- WHERE A TICKET LIVES ----------
 export function inInvoicing(job, invs) {
   if (!job.done_at || job.tabled_at || job.no_charge) return false;
+  if (job.bill_sent_at) return false;   // 12/14/26: he pressed Sent on Invoicing — filed on the customer page
   if (job.tag === 'JC') return false;   // a JC is billed by its contract invoice. A UC marked done walks the same steps as any ticket (his rule 9/17: done never skips to AR)
   const bills = invs.filter(isBill);
   return bills.length === 0 || bills.some(b => !b.sent_at);
@@ -320,7 +321,7 @@ export function whereIs(job, invs) {
   if (job.done_at && job.tabled_at && !job.no_charge) places.push('Tabled');
   if (invs.some(inAR)) places.push('AR');
   const bills = invs.filter(isBill);
-  if (job.done_at && (job.no_charge || (bills.length && bills.every(b => b.paid_at)))) places.push('Filed');
+  if (job.done_at && (job.no_charge || job.bill_sent_at || (bills.length && bills.every(b => b.paid_at)))) places.push('Filed');
   if (job.done_at && !places.length) places.push('Invoicing');   // backstop: never nowhere
   return places;
 }
