@@ -416,9 +416,12 @@ test('LAW: ready to bill fills itself — green day + scope written + checked; d
 
 test('Invoicing has Ready to bill with one button; the AR tab is gone', () => {
   const inv = readFileSync('public/invoicing.js', 'utf8');
-  // 12/14/26 his order: Invoicing = a place to store finished tickets. One Done button each; no mail, no QuickBooks, nothing else.
-  assert.ok(inv.includes('/w/bill-sent/') && inv.includes('>Done</button>'));
-  assert.ok(!inv.includes('Placeholders owed') && !inv.includes('QuickBooks PDF') && !inv.includes('/qb') && !inv.includes('toqb') && !inv.includes('qbPdfLink') && !inv.includes('/check'));
+  for (const t of ["'Ready to bill'", "'Needs both'", "'Needs the scope'", "'Needs pictures'", "'Tabled — not billing yet'"]) assert.ok(inv.includes(t), t);
+  assert.ok(!inv.includes("'Send it'"));   // 10/4/26: Send it IS Ready to bill; the old section is gone
+  // 12/14/26 his order: Invoicing = finished tickets only. No Placeholders owed, no QuickBooks, no mail on the page.
+  assert.ok(!inv.includes('Placeholders owed') && !inv.includes('QuickBooks PDF') && !inv.includes('toqb') && !inv.includes('qbPdfLink'));
+  // 12/14/26 his ask: same page, plus a little Done button on every ticket.
+  assert.ok(inv.includes('/w/bill-sent/') && (inv.match(/>Done<\/button>/g) || []).length === 3);
   const wi = readFileSync('netlify/functions/work.mts', 'utf8');
   const invGet = wi.slice(wi.indexOf('if (kind === "invoicing" && m === "GET")'), wi.indexOf('// ================= FOLD DOUBLED PLACEHOLDERS'));
   assert.ok(!/gmail|qbQuery|qb\(|settleUnsent|owedList|findSent/.test(invGet), 'opening Invoicing never reads mail or QuickBooks');
@@ -485,7 +488,7 @@ test('LAW step 6: DONE MEANS MONEY — done + unpaid + (no amount | no real numb
 
 test('step 6 pages: trips at the top of Invoicing, Tabled — not billing yet, red card at 21 days', () => {
   const inv = readFileSync('public/invoicing.js', 'utf8');
-  assert.ok(!inv.includes("'Billed a trip at a time — still working'"));   // 10/4/26: no trip-at-a-time section
+  assert.ok(!inv.includes("'Billed a trip at a time — still working'") && inv.includes("'Tabled — not billing yet'"));   // 10/4/26: no trip-at-a-time section, a sent invoice lives on AR
   const sch = readFileSync('public/schedule.js', 'utf8');
   assert.ok(sch.includes('unpaid $${Math.round(j.aging.owed).toLocaleString()} · ${j.aging.days} days'));
   const w = readFileSync('netlify/functions/work.mts', 'utf8');
@@ -860,13 +863,13 @@ test('11/5/26 LAW + 12/8/26: the app writes ONLY scope of work and the Complete 
   assert.ok(/async function qbSetDate\(_qbId: string, _date: string\) \{ return; \}/.test(w), 'the app never changes a QuickBooks date');
 });
 
-test('Sent on Invoicing files the ticket (12/14/26): off Invoicing, Filed on the customer page', () => {
+test('Done on Invoicing files the ticket (12/14/26): off Invoicing, Filed on the customer page', () => {
   const job = { tag: 'R', done_at: '2026-12-10' };
   assert.equal(M.inInvoicing(job, []), true);
   assert.equal(M.inInvoicing({ ...job, bill_sent_at: '2026-12-14' }, []), false);
   assert.ok(M.whereIs({ ...job, bill_sent_at: '2026-12-14' }, []).includes('Filed'));
   const w = readFileSync('netlify/functions/work.mts', 'utf8');
   const sent = w.slice(w.indexOf('kind === "bill-sent"'), w.indexOf('if (kind === "invoicing" && m === "GET")'));
-  assert.ok(sent.includes('bill_sent_at') && !/gmail|qb\(|qbQuery/.test(sent), 'Sent never reads mail or QuickBooks');
+  assert.ok(sent.includes('bill_sent_at') && !/gmail|qb\(|qbQuery/.test(sent), 'Done never reads mail or QuickBooks');
   assert.ok(w.includes('bill_sent_at = NULL WHERE'), 'Reopen brings it back');
 });

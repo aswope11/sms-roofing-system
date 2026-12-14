@@ -2417,6 +2417,11 @@ export async function workInner(req: Request) {
         // Not found → it is NOT marked sent and he is told right away; "I know, it's ok" (b.anyway) still moves it to AR.
         const num = String(inv.number || "").trim();
         let sentMsg: any = null, sentDay = today();
+        // 12/14/26: from the Invoicing page it's a plain mark sent, today. No mail search, no QuickBooks.
+        if (b.value && b.plain) {
+          const [r] = await sql`UPDATE invoices SET sent_at = ${sentDay}, inv_date = CASE WHEN inv_date IS NULL OR inv_date > ${sentDay}::date THEN ${sentDay}::date ELSE inv_date END WHERE id = ${id} RETURNING *`;
+          return json(norm(r));
+        }
         if (b.value) {
           try { sentMsg = await findSentByNumber(num); }
           catch (e: any) { if (!b.anyway) return refuse("No sent email found — couldn't look in Gmail: " + String(e?.message || e)); }
@@ -2729,7 +2734,7 @@ export async function workInner(req: Request) {
         return json(cur);
       }
     }
-    // 12/14/26 his order: SENT on Invoicing = the bill went out. The ticket leaves Invoicing and stays filed on the customer page.
+    // 12/14/26 his order: DONE on Invoicing. The ticket leaves Invoicing and stays filed on the customer page.
     // Its unsent bills are marked sent today. No mail search, no QuickBooks.
     if (kind === "bill-sent" && id && m === "POST") {
       const [jb] = norm(await sql`SELECT id, done_at FROM jobs WHERE id = ${id}`);
@@ -2751,7 +2756,11 @@ export async function workInner(req: Request) {
       const lastDay = norm(await sql`SELECT job_id, MAX(work_date) AS d FROM stops GROUP BY job_id`);
       const cost = await costFor(tickets.map((t: any) => t.id));
       const withCost = (t: any) => ({ ...t, cost: cost[t.id] || 0, last_work_date: (lastDay.find((x: any) => x.job_id === t.id) || {}).d || null });
-      return json({ tickets: tickets.map(withCost), today: today() });
+      const tabledOpen = norm(await sql`${JOB_COLS(sql)} WHERE j.tag <> 'BID' AND j.done_at IS NULL AND j.tabled_at IS NOT NULL ORDER BY j.tabled_at`);
+      const tIds = tabledOpen.map((j: any) => j.id);
+      const tInvs = tIds.length ? norm(await sql`SELECT * FROM invoices WHERE job_id = ANY(${tIds}::int[])`) : [];
+      const allTickets = [...tickets, ...tabledOpen.filter((j: any) => !j.bill_sent_at).map((j: any) => ({ ...j, invoices: tInvs.filter((i: any) => i.job_id === j.id) }))];
+      return json({ tickets: allTickets.map(withCost), today: today() });
     }
 
     // ================= FOLD DOUBLED PLACEHOLDERS (10/7/26) =================
