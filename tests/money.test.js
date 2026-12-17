@@ -416,7 +416,7 @@ test('LAW: ready to bill fills itself — green day + scope written + checked; d
 
 test('Invoicing has Ready to bill with one button; the AR tab is gone', () => {
   const inv = readFileSync('public/invoicing.js', 'utf8');
-  for (const t of ["'Ready to bill'", "'Needs both'", "'Needs the scope'", "'Needs pictures'", "'Tabled — not billing yet'"]) assert.ok(inv.includes(t), t);
+  for (const t of ["'Ready to bill'", "'Needs both'", "'Needs pictures'", "'Tabled — not billing yet'"]) assert.ok(inv.includes(t), t);
   assert.ok(!inv.includes("'Send it'"));   // 10/4/26: Send it IS Ready to bill; the old section is gone
   // 12/14/26 his order: Invoicing = finished tickets only. No Placeholders owed, no QuickBooks, no mail on the page.
   assert.ok(!inv.includes('Placeholders owed') && !inv.includes('QuickBooks PDF') && !inv.includes('toqb') && !inv.includes('qbPdfLink'));

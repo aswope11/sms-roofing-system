@@ -2763,6 +2763,15 @@ export async function workInner(req: Request) {
       return json({ tickets: allTickets.map(withCost), today: today() });
     }
 
+    // 12/17/26 his ask: SENT PILL. Marks tickets with a "Sent" pill; they sit in the Sent column on Invoicing. No mail, no QuickBooks.
+    if (kind === "sent-pill" && m === "POST") {
+      const b = await body();
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: any) => Number(x)).filter((x: number) => x > 0);
+      if (!ids.length) return refuse("Need ticket numbers.");
+      const day = b.value === false ? null : today();
+      await sql`UPDATE jobs SET sent_pill_at = ${day} WHERE id = ANY(${ids}::int[])`;
+      return json(norm(await sql`SELECT id, sent_pill_at FROM jobs WHERE id = ANY(${ids}::int[]) ORDER BY id`));
+    }
     // 12/17/26 his ask: UNDO DONE. Puts tickets he pressed Done on back on Invoicing. Clears bill_sent_at only where it is
     // the given day, and clears sent_at only on that ticket's bills sent that same day (earlier sent dates stay). No mail, no QuickBooks.
     // dry:true = read only. The Scope/Pictures ticks are never touched here.
