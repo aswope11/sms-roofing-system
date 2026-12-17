@@ -11,7 +11,7 @@ import { getStore } from "@netlify/blobs";
 import { gate } from "../../lib/gate.mts";
 import type { Config } from "@netlify/functions";
 import * as M from "../../lib/money.js";
-import { buildPayrollDay, payrollSheetPlan, PAYROLL_LAYOUT_VERSION } from "../../lib/payroll-layout.js";
+import { buildPayrollDay, payrollSheetPlan, markOneJobSubs, PAYROLL_LAYOUT_VERSION } from "../../lib/payroll-layout.js";
 import { qbUnposted, QB_RECHECK_FROM } from "../../lib/payroll-bridge.js";
 import * as Q from "../../lib/qb-pdf.js";
 import * as W from "../../lib/whoswho.js";
@@ -1809,6 +1809,7 @@ export async function workInner(req: Request) {
       const slots = Number(url.searchParams.get("employee_capacity") || 0);
       if (roster.length > 60 || !Number.isInteger(slots) || slots < 0 || slots > 200) return refuse("Invalid payroll roster", 400);
       const model: any = buildPayrollDay({ crew, stops, crewDays, jobs }, date, { roster, slots });
+      markOneJobSubs(model, date);
       // 12/17/26: QB tickets with work this day that have no invoice of their own for it — the robot posts these again.
       if (date >= QB_RECHECK_FROM) {
         const qbIds = jobs.filter((j: any) => M.canPlaceholder(j.tag) && stops.some((s: any) => Number(s.job_id) === Number(j.id) && String(s.work_date).slice(0, 10) === date)).map((j: any) => Number(j.id));

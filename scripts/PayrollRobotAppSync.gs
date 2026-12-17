@@ -266,6 +266,7 @@ function writeDay(ss, sh, day, col, was, log) {
   // Verify each computed share too, before any completion green is applied.
   let row=plan.allocationStart;
   result.model.allocations.forEach(a=>{
+    if(a.box) return; // one-job sub: no breakout rows (12/17/26)
     a.men.forEach((m,i)=>{if(Math.abs(Number(sh.getRange(row+i,col+2).getValue())-m.amount)>0.005)throw new Error('Share mismatch for '+m.name);});
     row+=a.men.length+1;
   });
@@ -842,8 +843,17 @@ function transferPayrollSubs(ss,day,model,log) {
   let sourceRow=L.subFirst+size+1;
   const existing=ledger.getRange(1,1,Math.max(1,ledger.getLastRow()),4).getValues();
   const result=[];
+  // 12/17/26: each breakout line is found by its job name, not by row order, so any order he builds the breakout in works.
+  const breakStart=sourceRow, breakSpan=Math.max(1,model.allocations.filter(a=>!a.box).reduce((s,a)=>s+a.men.length+1,0));
+  const breakLabels=weekly.getRange(breakStart,col,breakSpan,1).getValues().map(r=>String(r[0]).trim());
+  const breakTaken=new Set();
+  const subBox={}; { let r=L.subFirst; model.subs.forEach(s=>{ subBox[s.leader_id]={start:r,rows:s.rows.length}; r+=s.rows.length+1; }); }
   model.allocations.forEach(a=>{
-    const first=sourceRow,n=a.men.length;sourceRow+=n+1;
+    let first,n;
+    // 12/17/26: a sub with one job that day has no breakout; his Subs line points at the day box itself.
+    if(a.box){ first=subBox[a.leader_id].start; n=subBox[a.leader_id].rows; }
+    else { const at=breakLabels.findIndex((t,i)=>!breakTaken.has(i)&&(t===a.label||t===a.full)); if(at>=0) breakTaken.add(at);
+      first=at>=0?breakStart+at:sourceRow; n=a.men.length; sourceRow+=n+1; }
     const label=String(weekly.getRange(first,col).getValue()).trim();
     const sourceAmount=r2(weekly.getRange(first,col+2,n,1).getValues().reduce((sum,r)=>sum+Number(r[0]||0),0));
     const expected=r2(a.men.reduce((sum,m)=>sum+m.amount,0));
