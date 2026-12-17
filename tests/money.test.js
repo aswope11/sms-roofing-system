@@ -421,7 +421,7 @@ test('Invoicing has Ready to bill with one button; the AR tab is gone', () => {
   // 12/14/26 his order: Invoicing = finished tickets only. No Placeholders owed, no QuickBooks, no mail on the page.
   assert.ok(!inv.includes('Placeholders owed') && !inv.includes('QuickBooks PDF') && !inv.includes('toqb') && !inv.includes('qbPdfLink'));
   // 12/14/26 his ask: same page, plus a little Done button on every ticket.
-  assert.ok(inv.includes('/w/bill-sent/') && (inv.match(/>Done<\/button>/g) || []).length === 3);
+  assert.ok(inv.includes('/w/bill-sent/') && (inv.match(/>Done<\/button>/g) || []).length === 1 && (inv.match(/>Sent<\/button>/g) || []).length === 2);
   const wi = readFileSync('netlify/functions/work.mts', 'utf8');
   const invGet = wi.slice(wi.indexOf('if (kind === "invoicing" && m === "GET")'), wi.indexOf('// ================= FOLD DOUBLED PLACEHOLDERS'));
   assert.ok(!/gmail|qbQuery|qb\(|settleUnsent|owedList|findSent/.test(invGet), 'opening Invoicing never reads mail or QuickBooks');

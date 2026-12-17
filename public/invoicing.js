@@ -15,7 +15,7 @@ export async function invoicingPage() {
   // NO OLD READY-TO-BILL SECTION (10/4/26): a worked ticket not drawn anywhere else goes in the bottom columns by its scope/pictures checks
   // 10/4/26: only FINISHED tickets come here. A UC still being worked stays on the Schedule (the contract rule lives in lib/money.js).
   // 12/17/26 his ask: a ticket with the Sent pill sits in the Sent column (the old Needs the scope column).
-  const laneOf = t => { if (t.sent_pill_at) return 'scope'; const l = invoicingLane(t, t.invoices); if (l !== 'checks') return l; return !t.scope_ok && !t.pics_ok ? 'both' : !t.scope_ok ? 'scope' : 'pics'; };
+  const laneOf = t => { if (t.sent_pill_at) return 'scope'; const l = invoicingLane(t, t.invoices); if (l !== 'checks') return l; return !t.scope_ok ? 'both' : 'pics'; };
   const by = k => live.filter(t => laneOf(t) === k);
   // the tab count and every list agree: each ticket counted once, tabled included, nothing counted that isn't drawn
   const onPage = new Set([...live.map(t => t.id), ...tabled.map(t => t.id)]).size;
@@ -32,15 +32,15 @@ export async function invoicingPage() {
       <div class="lanebtns">
         ${billsOf(t).filter(i => !i.sent_at).map(i => `<button class="lb send sent" data-id="${i.id}" data-job="${t.id}">Mark ${esc(i.number) || 'it'} sent</button>`).join('')}
         <button class="lb tbl" data-job="${t.id}">Table it</button>
-        <button class="lb done" data-job="${t.id}">Done</button>
+        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent</button>
       </div>
     </div>`;
   const mini = t => `<div class="minirow">
-      <a ${open(t.id)}><div class="mt">${esc(ticketName(t))}${t.sent_pill_at ? ' <span class="pill green" style="font-size:11px;padding:1px 7px">Sent</span>' : ''}</div><div class="ms">${esc(who(t))}${t.last_work_date ? ' · ' + shortDate(t.last_work_date) : ''}</div></a>
+      <a ${open(t.id)}><div class="mt">${esc(ticketName(t))}</div><div class="ms">${esc(who(t))}${t.last_work_date ? ' · ' + shortDate(t.last_work_date) : ''}</div></a>
       <div class="lanebtns">
         <button class="lb chk ${t.scope_ok ? 'on' : ''}" data-job="${t.id}" data-which="scope" data-v="${t.scope_ok ? 0 : 1}">Scope</button>
         <button class="lb chk ${t.pics_ok ? 'on' : ''}" data-job="${t.id}" data-which="pics" data-v="${t.pics_ok ? 0 : 1}">Pictures</button>
-        <button class="lb done" data-job="${t.id}">Done</button>
+        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent</button>
       </div></div>`;
   const grp = (color, title, n, body, sub = '') => n ? `<div class="billgrp" style="--lane:${color}"><div class="bgh"><b>${title}</b> <span class="lanen">${n}</span>${sub ? `<span class="spacer"></span><small>${sub}</small>` : ''}</div>${body}</div>` : '';
 
@@ -100,6 +100,11 @@ export async function invoicingPage() {
   $app().querySelectorAll('.done').forEach(b => b.onclick = () => {
     const job = Number(b.dataset.job); b.disabled = true;
     run(() => prove(`/w/bill-sent/${job}`, 'POST', {}, bk => !bk.tickets.some(t => t.id === job), 'Done. Moved to the customer page.'));
+  });
+  // 12/17/26 his ask: the Done button is now Sent. Clicking it moves the ticket into the Sent column; clicking again moves it back.
+  $app().querySelectorAll('.sentpill').forEach(b => b.onclick = () => {
+    const job = Number(b.dataset.job), value = b.dataset.v === '1'; b.disabled = true;
+    run(() => prove('/w/sent-pill', 'POST', { ids: [job], value }, bk => bk.tickets.some(t => t.id === job && !!t.sent_pill_at === value), value ? 'Moved to Sent' : 'Moved back'));
   });
   $app().querySelectorAll('.back').forEach(b => b.onclick = () => {
     const job = Number(b.dataset.job);
