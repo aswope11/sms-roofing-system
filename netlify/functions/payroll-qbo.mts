@@ -7,7 +7,7 @@ import {getStore} from "@netlify/blobs";
 import type {Config} from "@netlify/functions";
 import * as M from "../../lib/money.js";
 import * as W from "../../lib/whoswho.js";
-import {verifyGoogleCaller,payrollBridgePlan,postPayrollPlaceholder,removePayrollDay,PAYROLL_SOURCE_ID,hasPayrollDay} from "../../lib/payroll-bridge.js";
+import {verifyGoogleCaller,payrollBridgePlan,postPayrollPlaceholder,removePayrollDay,PAYROLL_SOURCE_ID,hasPayrollDay,belongsElsewhere,borrowedRows} from "../../lib/payroll-bridge.js";
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json","cache-control":"no-store"}});
 const refuse=(error:string,status=400)=>json({error},status);
 function norm(v: any): any {
@@ -182,6 +182,13 @@ export default async function handler(req:Request) {
   const customerId=String(decision.row.qb_customer_id);
   const customer=(await qb("GET",`customer/${customerId}`)).Customer;
   if(!customer||customer.Active===false)throw new Error("Confirmed QuickBooks customer is inactive or missing");
+  // 12/17/26: QuickBooks invoices the app has on OTHER tickets are never this ticket's, and a row of this ticket that
+  // points at another ticket's invoice is dropped (it is how CO-2600 Regent was told its day was "already there").
+  const allRows=norm(await sql`SELECT id,job_id,qb_id FROM invoices WHERE qb_id IS NOT NULL AND qb_id<>''`);
+  const foreign=new Set<string>(allRows.filter((r:any)=>Number(r.job_id)!==jid).map((r:any)=>String(r.qb_id)));
+  const borrowed=borrowedRows(allRows).filter((r:any)=>Number(r.job_id)===jid);
+  if(borrowed.length&&!dryRun)await sql`DELETE FROM invoices WHERE id=ANY(${borrowed.map((r:any)=>Number(r.id))}::int[]) AND job_id=${jid}`;
+  const mineOnly=(inv:any)=>!belongsElsewhere(inv,{marker:plan.marker,memo:plan.memo},foreign);
   const covered=norm(await sql`SELECT number FROM invoices WHERE job_id=${jid} AND kind='real' AND covers_through>=${date}::date`);
   if(covered.length){
 // 11/24/26: the ticket was finished after this day was already posted. If QuickBooks already has the day on ONE invoice
@@ -191,7 +198,7 @@ const [yy,mm,dd]=date.split("-");const dayTag=`Date: ${Number(mm)}/${Number(dd)}
 const isDay=(l:any)=>l.DetailType==="SalesItemLineDetail"&&new RegExp("(^|\\n)"+dayTag.replace(/\//g,"\\/")+"(\\s|$|\\n)").test(String(l.Description||""));
 const all:any[]=[];
 for(let start=1;;start+=1000){const page=(await qbQuery(`SELECT * FROM Invoice WHERE CustomerRef = '${qEsc(customerId)}' STARTPOSITION ${start} MAXRESULTS 1000`)).Invoice||[];all.push(...page);if(page.length<1000)break;}
-const hit=all.filter((inv:any)=>hasPayrollDay(inv,plan.marker));
+const hit=all.filter((inv:any)=>hasPayrollDay(inv,plan.marker)&&mineOnly(inv));
 const dayCents=hit.length===1?(hit[0].Line||[]).filter(isDay).reduce((n:number,l:any)=>n+Math.round(Number(l.Amount||0)*100),0):-1;
 if(hit.length===1&&dayCents===Math.round(plan.charge*100)){
 await lock.query("COMMIT");
@@ -200,7 +207,8 @@ return json({verified:true,qbId:String(hit[0].Id),number:hit[0].DocNumber,total:
 // 11/26/26 his answer: a day a sent invoice already covers goes on a placeholder (new one if the ticket has none open),
 // dated 2 weeks after the day, memo TAG-date. The sent invoice is never touched.
 }
-  const seats=norm(await sql`SELECT * FROM invoices WHERE job_id=${jid} AND kind='placeholder' AND amount>0 AND zeroed_by IS NULL ORDER BY id`);
+  const skip=new Set(borrowed.map((r:any)=>Number(r.id)));
+  const seats=norm(await sql`SELECT * FROM invoices WHERE job_id=${jid} AND kind='placeholder' AND amount>0 AND zeroed_by IS NULL ORDER BY id`).filter((r:any)=>!skip.has(Number(r.id)));
   if(seats.length>1)throw new Error("Ticket has more than one open placeholder; fold them first — no duplicate added");
   const seat=seats[0]||null;
   if(seat&&!seat.qb_id)throw new Error("Open placeholder is not in QuickBooks yet; no second placeholder made");
@@ -215,7 +223,7 @@ return json({verified:true,qbId:String(hit[0].Id),number:hit[0].DocNumber,total:
      const page=(await qbQuery(`SELECT * FROM Invoice WHERE CustomerRef = '${qEsc(cid)}' STARTPOSITION ${start} MAXRESULTS 1000`)).Invoice||[];
      all.push(...page);if(page.length<1000)break;
     }
-    const hit=all.filter((inv:any)=>hasPayrollDay(inv,marker));
+    const hit=all.filter((inv:any)=>hasPayrollDay(inv,marker)&&mineOnly(inv));
     if(hit.length>1)throw new Error("This payroll day is on more than one QuickBooks invoice; reconcile first");
     return hit[0]||null;
    },

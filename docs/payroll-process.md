@@ -92,3 +92,14 @@ Men who worked the exact same jobs all day look the same; anyone whose day diffe
 Every SMS group is bold: 1st group bold black, 2nd bold red, 3rd bold blue. Layout `fixed-rows-2`.
 Job column (his hand layout, 11/11/26): one consecutive list from the top of the box, each group's jobs in turn in that group's look — never tied to a man's row, never a gap. Layout `fixed-rows-3`.
 A day not OK'd in the app shows no green in its SMS box.
+
+## December 17 — one invoice belongs to one ticket
+
+12/16 at 2600 Regent: the R and CO tickets share one QuickBooks customer. The CO day was matched to the R ticket's
+placeholder (#4992) by its "Date: 12/16/26" line and logged "already there, not added again", so the CO ticket never got
+its own placeholder.
+
+- /payroll-bridge/qbo: an invoice the app has on another ticket, or whose memo tag is another ticket's, never counts as
+  this ticket's. A row of this ticket that points at another ticket's invoice is dropped.
+- /w/payroll-layout: `qb_unposted` lists QB tickets with work that day and no invoice of their own (12/16/26 on).
+- Payroll Robot: a ticket in `qb_unposted` posts again even if the robot's note says it was posted.

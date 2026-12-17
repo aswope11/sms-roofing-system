@@ -709,7 +709,8 @@ function postApprovedPayrollDay(ss, props, day, log) {
       // R / WT / CO / UC → QuickBooks placeholder (rule 4: only after the day is green and the labor is on the sheet).
       // JC / W / Shop never go to QuickBooks; a JC without a job cost sheet route stays incomplete.
       if(QB_TAGS.indexOf(jobTag(job.label))<0) { log.push(day.date+': '+job.label+' has no verified posting route. Not marked complete; will retry.'); return; }
-      if(prior && prior.verified && prior.qb) { markSubsPosted(ss,job.subs); completed[job.id]=true; return; }
+      // 12/17/26: the app lists QB tickets it has no invoice for that day (qb_unposted) — those post again, old note or not.
+      if(prior && prior.verified && prior.qb && (model.qb_unposted||[]).map(Number).indexOf(Number(job.id))<0) { markSubsPosted(ss,job.subs); completed[job.id]=true; return; }
       try {
         const receipt=postPayrollQuickBooks(ss,day,job,log,model);
         props.setProperty(key,JSON.stringify({signature,verified:true,qb:receipt}));
