@@ -1,5 +1,5 @@
 // INVOICING (12/14/26, his order): just the finished tickets, after he hits Complete on the Schedule page.
-// Ready to bill → three little grids (Needs both / Needs the scope / Needs pictures) → Tabled. No mail, no QuickBooks on this page.
+// Ready to bill → three little grids (Ready to bill [was Needs both] / Needs the scope / Needs pictures) → Tabled. No mail, no QuickBooks on this page.
 // DONE (12/14/26, his ask): one little Done button on every ticket. Pressing it moves the ticket off Invoicing to the customer page. Nothing else changed.
 import { esc, $app, call, doAndProve, crumbs, setTab, fail, ask, toast } from './ui.js';
 import { money, ticketName, invoicingLane, isBill, shortDate, round2 } from './money.js';
@@ -49,8 +49,9 @@ export async function invoicingPage() {
   const readyList = [...by('send'), ...by('write')];
   html += grp('var(--ok)', 'Ready to bill', readyList.length, readyList.map(t => invRow(t, 'var(--bad)')).join(''));
   // THREE LITTLE GRIDS
-  const WAIT = [{ k: 'both', l: 'Needs both', w: 'scope AND pictures', c: '#ffd24d' }, { k: 'scope', l: 'Needs the scope', w: 'Adam', c: 'var(--brand)' }, { k: 'pics', l: 'Needs pictures', w: 'Ashley', c: 'var(--mute)' }];
-  if (WAIT.some(L => by(L.k).length)) html += `<div class="lanegrid">${WAIT.map(L => `<div class="lanecol" style="--lane:${L.c}">
+  // 12/17/26 his ask: the Needs both column is named Ready to bill. Its saved drag order keeps the old key.
+  const WAIT = [{ k: 'both', l: 'Ready to bill', w: 'scope AND pictures', c: '#ffd24d', key: 'Needs both' }, { k: 'scope', l: 'Needs the scope', w: 'Adam', c: 'var(--brand)' }, { k: 'pics', l: 'Needs pictures', w: 'Ashley', c: 'var(--mute)' }];
+  if (WAIT.some(L => by(L.k).length)) html += `<div class="lanegrid">${WAIT.map(L => `<div class="lanecol" data-key="${L.key || L.l}" style="--lane:${L.c}">
       <div class="lch"><span class="lanen">${by(L.k).length}</span><b>${L.l}</b><small>${L.w}</small></div>
       <div class="lcb">${by(L.k).map(mini).join('') || '<div class="lcempty">clear</div>'}</div></div>`).join('')}</div>`;
   // TABLED
@@ -63,7 +64,7 @@ export async function invoicingPage() {
   // MOVE TICKETS UP AND DOWN (10/4/26, his ask): drag any ticket inside its own section; the order is saved on the server so every computer sees it.
   let invOrder = {}; try { invOrder = await call('/w/inv-order'); } catch (e) {}
   const rowJob = el => { const a = el.matches('a[href^="#/job/"]') ? el : el.querySelector('a[href^="#/job/"]'); const m = a && a.getAttribute('href').match(/#\/job\/(\d+)/); return m ? m[1] : null; };
-  const boxName = box => (box.closest('.billgrp')?.querySelector('.bgh b') || box.closest('.lanecol')?.querySelector('.lch b'))?.textContent || '';
+  const boxName = box => box.closest('.lanecol')?.dataset.key || (box.closest('.billgrp')?.querySelector('.bgh b') || box.closest('.lanecol')?.querySelector('.lch b'))?.textContent || '';
   [...$app().querySelectorAll('.billgrp'), ...$app().querySelectorAll('.lanecol .lcb')].forEach(box => {
     const rows = () => [...box.children].filter(el => (el.classList.contains('prow') || el.classList.contains('minirow')) && rowJob(el));
     const key = 'invOrder:' + boxName(box);

@@ -2763,6 +2763,31 @@ export async function workInner(req: Request) {
       return json({ tickets: allTickets.map(withCost), today: today() });
     }
 
+    // 12/17/26 his ask: UNDO DONE. Puts tickets he pressed Done on back on Invoicing. Clears bill_sent_at only where it is
+    // the given day, and clears sent_at only on that ticket's bills sent that same day (earlier sent dates stay). No mail, no QuickBooks.
+    // dry:true = read only. The Scope/Pictures ticks are never touched here.
+    if (kind === "bill-sent-undo" && m === "POST") {
+      const b = await body();
+      const day = String(b.day || "").slice(0, 10);
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map((x: any) => Number(x)).filter((x: number) => x > 0);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !ids.length) return refuse("Need a day and ticket numbers.");
+      const out: any[] = [];
+      for (const jid of ids) {
+        const [j0] = norm(await sql`SELECT id, tag, title, done_at, tabled_at, no_charge, scope_ok, pics_ok, bill_sent_at FROM jobs WHERE id = ${jid}`);
+        if (!j0) { out.push({ id: jid, missing: true }); continue; }
+        const before = norm(await sql`SELECT id, kind, number, amount, inv_date, sent_at, created_at FROM invoices WHERE job_id = ${jid} ORDER BY id`);
+        if (!b.dry) {
+          await sql`UPDATE jobs SET bill_sent_at = NULL WHERE id = ${jid} AND bill_sent_at = ${day}::date`;
+          await sql`UPDATE invoices SET sent_at = NULL WHERE job_id = ${jid} AND kind IN ('real','draw') AND sent_at = ${day}::date AND paid_at IS NULL`;
+        }
+        const [j] = norm(await sql`SELECT id, tag, title, done_at, tabled_at, no_charge, scope_ok, pics_ok, bill_sent_at FROM jobs WHERE id = ${jid}`);
+        const invs = norm(await sql`SELECT * FROM invoices WHERE job_id = ${jid} ORDER BY id`);
+        const lane = M.inInvoicing(j, invs) ? M.invoicingLane(j, invs) : null;
+        out.push({ id: jid, before_job: j0, job: j, before, invoices: invs.map((i: any) => ({ id: i.id, kind: i.kind, number: i.number, amount: i.amount, inv_date: i.inv_date, sent_at: i.sent_at, paid_at: i.paid_at })), inInvoicing: M.inInvoicing(j, invs), lane, places: M.whereIs(j, invs) });
+      }
+      return json({ dry: !!b.dry, day, out });
+    }
+
     // ================= FOLD DOUBLED PLACEHOLDERS (10/7/26) =================
     // Every non-JC ticket carrying more than one open placeholder gets them folded into its oldest one — the same fold
     // a green day runs on its own ticket. Reports ticket by ticket what it did and what it could not do, and why.
