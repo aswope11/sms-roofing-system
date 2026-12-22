@@ -11,7 +11,7 @@ const dayHead = d => { const x = new Date(d + 'T12:00:00'); return `${DOW[x.getD
 const dayName = d => { const x = new Date(d + 'T12:00:00'); return DOW[x.getDay()]; };
 const dayShort = d => { const x = new Date(d + 'T12:00:00'); return `${x.getMonth() + 1}/${x.getDate()}`; };
 // old board BUILTIN_TYPES colours, by billing code
-const TYPE_COLOR = { JC: '#4a90e2', R: '#3ea672', UC: '#e8a53c', CO: '#d4557a', BID: '#c0864a' };
+const TYPE_COLOR = { JC: '#4a90e2', R: '#3ea672', UC: '#e8a53c', TB: '#8e6fd8', CO: '#d4557a', BID: '#c0864a' };
 const typeColor = t => TYPE_COLOR[t] || '#8a93a3';
 // old board STAGES / STAGE_GROUPS. On the schedule page the contract chip reads "Awarded" and its bracket label is blank.
 const STAGES = [{ k: 'ready', l: 'Ready to work' }, { k: 'hold', l: 'the customer' }, { k: 'trades', l: 'other trades' }, { k: 'contract', l: 'Awarded' }];
@@ -101,7 +101,7 @@ export async function schedulePage(start) {
     </div>`;
   const rowHTML = j => j.tag === 'R' ? `<div class="smsrep">${pRow(j)}</div>` : pRow(j);
   // Ticket columns are presentation only: moving between them must not change billing type.
-  const columnOf = j => j.tag === 'UC' ? 'UC' : j.tag === 'JC' ? 'JC' : 'Repairs';
+  const columnOf = j => (j.tag === 'UC' || j.tag === 'TB') ? 'UC' : j.tag === 'JC' ? 'JC' : 'Repairs';
   const fold = foldState();
   const columns = ['Repairs', 'UC', 'JC'];
   const sections = columns.map(column => {
@@ -307,7 +307,7 @@ export async function schedulePage(start) {
   let logFor = null;
   const renderHits = () => {
     const q = document.getElementById('lSearch').value.toLowerCase().trim();
-    const order = { R: 0, WT: 0, TC: 0, UC: 1, CO: 2, JC: 3 };
+    const order = { R: 0, WT: 0, TC: 0, UC: 1, TB: 1, CO: 2, JC: 3 };
     // no search: only what's ready to work. Typing finds anything open, ready or not.
     // his rule 9/30: a ticket marked done is off the Schedule picker — it lives on Invoicing now
     const pool = open;

@@ -867,7 +867,7 @@ async function completeCopy(sql: any, job: any) {
   const docNumber = await qbNextNumber();
   const payload = CC.buildCopyPayload(ph, { docNumber, txnDate, noPay: noPay(job) });
   // UC (12/8/26, his layout): his scope on line 1, work date + TPO Unit Cost in the bottom-left note, written in the same create.
-  const isUC = job.tag === "UC";
+  const isUC = M.isUnitCost(job.tag);   // TB (tenant build out) bills exactly like a UC
   const workIso = CC.workDateOf(ph, row?.work_date || row?.covers_through);
   const ucScope = isUC ? String(job.scope || "").trim() : "";
   if (isUC) CC.applyUnitCostLayout(payload, { scope: ucScope, workIso });
@@ -932,7 +932,7 @@ async function qbDeleteInvoice(qbId: string) {
 // "ABC Invoice #… (date)", each item, tax, total, × 1.2). Where: the open placeholder; none open but one zeroed → onto that one
 // as money, never zeroed out (his 10/16 answer); none at all → a new placeholder. JC never touches QuickBooks here.
 // Saving the bill again swaps that one line (matched word for word), so it is never on QuickBooks twice.
-const SUPPLY_QB_TAGS = ["R", "WT", "TC", "CO", "UC", "W"];
+const SUPPLY_QB_TAGS = ["R", "WT", "TC", "CO", "UC", "TB", "W"];
 async function supplyToQB(sql: any, invId: number, loadJob: (id: number) => Promise<any>) {
   const done: string[] = [], errors: string[] = [];
   const [inv] = norm(await sql`SELECT * FROM supply_invoices WHERE id = ${invId}`);
@@ -1522,7 +1522,7 @@ export async function workInner(req: Request) {
     const b = await body();
     const said = String(b.text || "").trim();
     if (!said) return refuse("Say something first.");
-    const tickets = norm(await sql`${JOB_COLS(sql)} WHERE j.tag = ANY(${["R", "WT", "TC", "CO", "UC", "JC"]}::text[]) AND j.tabled_at IS NULL
+    const tickets = norm(await sql`${JOB_COLS(sql)} WHERE j.tag = ANY(${["R", "WT", "TC", "CO", "UC", "TB", "JC"]}::text[]) AND j.tabled_at IS NULL
       AND (j.done_at IS NULL OR j.done_at >= ${M.addDays(today(), -14)}) ORDER BY j.id DESC`);
     try {
       const r = await claudeTalk(said, String(b.draft || ""), tickets, b.job_id ? Number(b.job_id) : null);
@@ -3633,8 +3633,8 @@ export async function workInner(req: Request) {
         // contract invoice (the contract rule, lib/money.js). A UC or R has no contract price.
         const b = await body();
         const tag = String(b.tag || "JC").toUpperCase();
-        if (!M.isWork(tag)) return refuse("Pick what the ticket is: JC, UC, R or CO.");
-        if (tag === "UC" && b.contract != null && b.contract !== "") return refuse("A job with a contract price is a JC, not a UC.");
+        if (!M.isWork(tag)) return refuse("Pick what the ticket is: JC, UC, TB, R or CO.");
+        if (M.isUnitCost(tag) && b.contract != null && b.contract !== "") return refuse(`A job with a contract price is a JC, not a ${tag}.`);
         if (bid.awarded_at) return refuse("That bid is already awarded.");
         const contract = b.contract === "" || b.contract == null ? (bid.bid_amount == null ? null : Number(bid.bid_amount)) : Number(b.contract);
         const client = await db.pool.connect();

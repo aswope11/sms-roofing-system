@@ -3,8 +3,10 @@
 
 export const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
 export const money = n => (round2(n) < 0 ? '-$' : '$') + Math.abs(round2(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const WORK_TAGS = ['R', 'WT', 'TC', 'CO', 'UC', 'JC', 'W'];     // BID is never work. W is warranty work. WT is a water test. TC is a test cut.
-export const QB_TAGS = ['R', 'WT', 'TC', 'CO', 'UC'];      // JC and W never go to QuickBooks. WT and TC bill like a repair.
+export const WORK_TAGS = ['R', 'WT', 'TC', 'CO', 'UC', 'TB', 'JC', 'W'];     // BID is never work. W is warranty work. WT is a water test. TC is a test cut.
+export const QB_TAGS = ['R', 'WT', 'TC', 'CO', 'UC', 'TB'];      // JC and W never go to QuickBooks. WT and TC bill like a repair. TB bills like a UC.
+// TB = tenant build out (12/22/26, his ask): only a different name on the board. Everywhere a UC is billed or logged, a TB goes the same way.
+export const isUnitCost = tag => tag === 'UC' || tag === 'TB';
 export const isWork = tag => WORK_TAGS.includes(tag);
 
 // ---------- DATES ----------
@@ -332,7 +334,7 @@ export function whereIs(job, invs) {
 // UC = no contract price (unit cost or a small job). Labor and material go on its placeholder, same as a repair.
 // CO = its own ticket, always money. A change order never bills against the JC's contract.
 // A JC or a UC can bill while the work is still going (draws on a JC, trips on a UC); every other ticket bills when done.
-export const billsWhileOpen = tag => tag === 'JC' || tag === 'UC';
+export const billsWhileOpen = tag => tag === 'JC' || isUnitCost(tag);
 // Left on the contract = the JC's contract − every bill written on that JC ticket.
 export function contractFor(job, propJobs, propInvoices) {
   if (job.tag !== 'JC' || job.job_contract == null) return null;

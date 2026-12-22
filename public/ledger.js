@@ -21,7 +21,7 @@ export async function renderTicket(jobId, mount) {
       <p class="help" id="scopeSaved"></p>
       ${/standridge|four\s*corners/i.test(j.customer_name || '') ? ''
         : `<label class="checkline"><input type="checkbox" id="scopeNote" ${j.scope_note ? 'checked' : ''}> Put the scope in the QuickBooks Note to customer (bottom left), not line 1</label>`}
-      ${!['UC', 'JC'].includes(j.tag) && !j.done_at ? `<label style="margin-top:10px">Invoice price — blank = the placeholder's total
+      ${!['UC', 'TB', 'JC'].includes(j.tag) && !j.done_at ? `<label style="margin-top:10px">Invoice price — blank = the placeholder's total
         <input id="billPrice" inputmode="decimal" placeholder="$" value="${j.bill_price != null && j.bill_price !== '' ? esc(String(j.bill_price)) : ''}"></label>` : ''}
       <div class="btnrow">
         <label class="checkline"><input type="checkbox" id="scopeOk" ${j.scope_ok ? 'checked' : ''}> Scope of work checked${j.scope_ok_at ? ` <span class="mute">${new Date(j.scope_ok_at).toLocaleString()}</span>` : ''}</label>

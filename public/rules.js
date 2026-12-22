@@ -1,7 +1,7 @@
 // Plain rules shared by the API and the tests. Every rule here has a test.
 
-// Job tags he uses. BID = a bid. R = repair. CO = change order. JC = has a contract price. UC = no contract price (unit cost or small job). W = warranty.
-export const TAGS = ['BID', 'R', 'WT', 'TC', 'CO', 'UC', 'JC', 'W'];
+// Job tags he uses. BID = a bid. R = repair. CO = change order. JC = has a contract price. UC = no contract price (unit cost or small job). TB = tenant build out (bills exactly like a UC; the name is only so he knows what he's dispatching). W = warranty.
+export const TAGS = ['BID', 'R', 'WT', 'TC', 'CO', 'UC', 'TB', 'JC', 'W'];
 
 // File cabinet drawers inside one job file.
 // 'Emails' (10/1/26): every email that made or joined a ticket is saved here — it has to show on the ticket.
@@ -70,7 +70,7 @@ export function missingOnProperty(p) {
 export function missingOnJob(j) {
   const miss = [];
   if (!j || !j.property_id) miss.push('Property');
-  if (!j || !TAGS.includes(j.tag)) miss.push('Tag (BID, R, WT, TC, CO, UC, JC or W)');
+  if (!j || !TAGS.includes(j.tag)) miss.push('Tag (BID, R, WT, TC, CO, UC, TB, JC or W)');
   if (!j || !String(j.title || '').trim()) miss.push('Job name');
   return miss;
 }

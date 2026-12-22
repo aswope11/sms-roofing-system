@@ -119,7 +119,7 @@ export async function renderBid(jobId, mount) {
       bk => (bk.bidOptions || []).some(o => o.cat === cat && o.grp === grp && o.name === name) === !on, on ? `${name} off` : `${name} on`));
   });
   if (q('#bAward')) q('#bAward').onclick = () => {
-    const tag = (ask(`Awarded: ${j.address} — ${j.title}\n\nWhat is the ticket?\nJC = has a contract price\nUC = no contract price (unit cost or small job)\nR = repair\n\nType JC, UC or R:`, 'JC') || '').trim().toUpperCase();
+    const tag = (ask(`Awarded: ${j.address} — ${j.title}\n\nWhat is the ticket?\nJC = has a contract price\nUC = no contract price (unit cost or small job)\nTB = tenant build out\nR = repair\n\nType JC, UC, TB or R:`, 'JC') || '').trim().toUpperCase();
     if (!tag) return;
     let contract = '';
     if (tag === 'JC') { contract = ask('Contract price — the QuickBooks contract invoice is written for this, 1 week out', j.bid_amount != null ? String(j.bid_amount) : ''); if (contract === null) return; }
