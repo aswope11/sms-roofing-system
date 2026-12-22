@@ -35,3 +35,15 @@ test('the server takes TB down the UC path (Complete layout, supply bills, award
   const mig = readFileSync(new URL('../netlify/database/migrations/049_tenant-buildout-tag/migration.sql', import.meta.url), 'utf8');
   assert.match(mig, /'UC','TB'/);
 });
+
+test('Invoicing (12/22/26): Sent pill reads Sent-Check Email, Complete pill added, Needs pictures column named Complete', () => {
+  const inv = readFileSync(new URL('../public/invoicing.js', import.meta.url), 'utf8');
+  assert.ok(inv.includes('>Sent-Check Email</button>'));
+  assert.ok(inv.includes('>Complete</button>'));
+  assert.ok(inv.includes("{ k: 'pics', l: 'Complete', w: '', c: 'var(--mute)', key: 'Needs pictures' }"));   // saved drag order key kept
+  assert.ok(!inv.includes(">Sent</button>"));
+  const work = readFileSync(new URL('../netlify/functions/work.mts', import.meta.url), 'utf8');
+  assert.ok(work.includes('kind === "complete-pill"'));
+  const mig = readFileSync(new URL('../netlify/database/migrations/050_complete-pill/migration.sql', import.meta.url), 'utf8');
+  assert.match(mig, /complete_pill_at DATE/);
+});

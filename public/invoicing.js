@@ -1,5 +1,5 @@
 // INVOICING (12/14/26, his order): just the finished tickets, after he hits Complete on the Schedule page.
-// Ready to bill → three little grids (Ready to bill [was Needs both] / Sent [was Needs the scope] / Needs pictures) → Tabled. No mail, no QuickBooks on this page.
+// Ready to bill → three little grids (Ready to bill [was Needs both] / Sent-Check Email [was Needs the scope] / Complete [was Needs pictures]) → Tabled. No mail, no QuickBooks on this page.
 // DONE (12/14/26, his ask): one little Done button on every ticket. Pressing it moves the ticket off Invoicing to the customer page. Nothing else changed.
 import { esc, $app, call, doAndProve, crumbs, setTab, fail, ask, toast } from './ui.js';
 import { money, ticketName, invoicingLane, isBill, shortDate, round2 } from './money.js';
@@ -15,7 +15,8 @@ export async function invoicingPage() {
   // NO OLD READY-TO-BILL SECTION (10/4/26): a worked ticket not drawn anywhere else goes in the bottom columns by its scope/pictures checks
   // 10/4/26: only FINISHED tickets come here. A UC still being worked stays on the Schedule (the contract rule lives in lib/money.js).
   // 12/17/26 his ask: a ticket with the Sent pill sits in the Sent column (the old Needs the scope column).
-  const laneOf = t => { if (t.sent_pill_at) return 'scope'; const l = invoicingLane(t, t.invoices); if (l !== 'checks') return l; return !t.scope_ok ? 'both' : 'pics'; };
+  // 12/22/26 his ask: a ticket with the Complete pill sits in the Complete column (the old Needs pictures column).
+  const laneOf = t => { if (t.complete_pill_at) return 'pics'; if (t.sent_pill_at) return 'scope'; const l = invoicingLane(t, t.invoices); if (l !== 'checks') return l; return !t.scope_ok ? 'both' : 'pics'; };
   const by = k => live.filter(t => laneOf(t) === k);
   // the tab count and every list agree: each ticket counted once, tabled included, nothing counted that isn't drawn
   const onPage = new Set([...live.map(t => t.id), ...tabled.map(t => t.id)]).size;
@@ -32,7 +33,8 @@ export async function invoicingPage() {
       <div class="lanebtns">
         ${billsOf(t).filter(i => !i.sent_at).map(i => `<button class="lb send sent" data-id="${i.id}" data-job="${t.id}">Mark ${esc(i.number) || 'it'} sent</button>`).join('')}
         <button class="lb tbl" data-job="${t.id}">Table it</button>
-        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent</button>
+        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent-Check Email</button>
+        <button class="lb completepill ${t.complete_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.complete_pill_at ? 0 : 1}">Complete</button>
       </div>
     </div>`;
   const mini = t => `<div class="minirow">
@@ -40,7 +42,8 @@ export async function invoicingPage() {
       <div class="lanebtns">
         <button class="lb chk ${t.scope_ok ? 'on' : ''}" data-job="${t.id}" data-which="scope" data-v="${t.scope_ok ? 0 : 1}">Scope</button>
         <button class="lb chk ${t.pics_ok ? 'on' : ''}" data-job="${t.id}" data-which="pics" data-v="${t.pics_ok ? 0 : 1}">Pictures</button>
-        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent</button>
+        <button class="lb sentpill ${t.sent_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.sent_pill_at ? 0 : 1}">Sent-Check Email</button>
+        <button class="lb completepill ${t.complete_pill_at ? 'on' : ''}" data-job="${t.id}" data-v="${t.complete_pill_at ? 0 : 1}">Complete</button>
       </div></div>`;
   const grp = (color, title, n, body, sub = '') => n ? `<div class="billgrp" style="--lane:${color}"><div class="bgh"><b>${title}</b> <span class="lanen">${n}</span>${sub ? `<span class="spacer"></span><small>${sub}</small>` : ''}</div>${body}</div>` : '';
 
@@ -51,7 +54,8 @@ export async function invoicingPage() {
   html += grp('var(--ok)', 'Ready to bill', readyList.length, readyList.map(t => invRow(t, 'var(--bad)')).join(''));
   // THREE LITTLE GRIDS
   // 12/17/26 his ask: Needs both is named Ready to bill, Needs the scope is named Sent. Saved drag orders keep the old keys.
-  const WAIT = [{ k: 'both', l: 'Ready to bill', w: 'scope AND pictures', c: '#ffd24d', key: 'Needs both' }, { k: 'scope', l: 'Sent', w: '', c: 'var(--brand)', key: 'Needs the scope' }, { k: 'pics', l: 'Needs pictures', w: 'Ashley', c: 'var(--mute)' }];
+  // 12/22/26 his ask: Sent column/pill reads Sent-Check Email; Needs pictures (Ashley) column is named Complete.
+  const WAIT = [{ k: 'both', l: 'Ready to bill', w: 'scope AND pictures', c: '#ffd24d', key: 'Needs both' }, { k: 'scope', l: 'Sent-Check Email', w: '', c: 'var(--brand)', key: 'Needs the scope' }, { k: 'pics', l: 'Complete', w: '', c: 'var(--mute)', key: 'Needs pictures' }];
   if (WAIT.some(L => by(L.k).length)) html += `<div class="lanegrid">${WAIT.map(L => `<div class="lanecol" data-key="${L.key || L.l}" style="--lane:${L.c}">
       <div class="lch"><span class="lanen">${by(L.k).length}</span><b>${L.l}</b><small>${L.w}</small></div>
       <div class="lcb">${by(L.k).map(mini).join('') || '<div class="lcempty">clear</div>'}</div></div>`).join('')}</div>`;
@@ -104,7 +108,12 @@ export async function invoicingPage() {
   // 12/17/26 his ask: the Done button is now Sent. Clicking it moves the ticket into the Sent column; clicking again moves it back.
   $app().querySelectorAll('.sentpill').forEach(b => b.onclick = () => {
     const job = Number(b.dataset.job), value = b.dataset.v === '1'; b.disabled = true;
-    run(() => prove('/w/sent-pill', 'POST', { ids: [job], value }, bk => bk.tickets.some(t => t.id === job && !!t.sent_pill_at === value), value ? 'Moved to Sent' : 'Moved back'));
+    run(() => prove('/w/sent-pill', 'POST', { ids: [job], value }, bk => bk.tickets.some(t => t.id === job && !!t.sent_pill_at === value), value ? 'Moved to Sent-Check Email' : 'Moved back'));
+  });
+  // 12/22/26 his ask: Complete pill. Clicking it moves the ticket into the Complete column; clicking again moves it back.
+  $app().querySelectorAll('.completepill').forEach(b => b.onclick = () => {
+    const job = Number(b.dataset.job), value = b.dataset.v === '1'; b.disabled = true;
+    run(() => prove('/w/complete-pill', 'POST', { ids: [job], value }, bk => bk.tickets.some(t => t.id === job && !!t.complete_pill_at === value), value ? 'Moved to Complete' : 'Moved back'));
   });
   $app().querySelectorAll('.back').forEach(b => b.onclick = () => {
     const job = Number(b.dataset.job);
